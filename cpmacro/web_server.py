@@ -24,6 +24,7 @@ except ImportError:
 
 IS_WINDOWS = sys.platform == "win32"
 
+from cpmacro import __version__
 from cpmacro.bg_worker import (
     get_bg_ipc_dir,
     get_worker_snapshot_path,
@@ -52,6 +53,7 @@ from cpmacro.resource_optimizer import (
     apply_roblox_fps_cap,
     clear_roblox_fps_cap,
 )
+from cpmacro.updater import AutoUpdater
 from cpmacro.window_capture import capture_window_bgr, list_roblox_windows
 
 SAFE_TEMPLATE_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.png)?$")
@@ -132,6 +134,7 @@ class _AppContext:
         has_saved_auth_fn: Callable[[], tuple[bool, str]],
         bg_ipc_dir: Path,
         bg_auth_path: Path,
+        updater: AutoUpdater | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.engine = engine
@@ -147,6 +150,7 @@ class _AppContext:
         self.bg_ipc_dir = bg_ipc_dir
         self.bg_auth_path = bg_auth_path
         self.optimizer = ResourceOptimizer()
+        self.updater = updater if updater is not None else AutoUpdater(on_before_exit=engine.shutdown)
 
 
 def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
@@ -249,12 +253,14 @@ def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
                 worker_active, worker_status = read_worker_status(ipc_dir=ctx.bg_ipc_dir)
                 if worker_active and worker_status is not None:
                     status = dict(worker_status)
+                    status["version"] = __version__
                     status["templates_present"] = self._templates_present()
                     status["bg_worker_active"] = True
                     self._send_json(HTTPStatus.OK, status)
                     return
 
                 status = ctx.engine.get_status()
+                status["version"] = __version__
                 status["templates_present"] = self._templates_present()
                 status["bg_worker_active"] = False
                 local_hwnd = status.get("attached_hwnd")
@@ -263,6 +269,10 @@ def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
                     local_pid, ctx.config_manager.get()
                 )
                 self._send_json(HTTPStatus.OK, status)
+                return
+
+            if path == "/api/update/status":
+                self._send_json(HTTPStatus.OK, ctx.updater.get_status())
                 return
 
             if path == "/api/windows":
@@ -749,6 +759,26 @@ def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
                     )
                 return
 
+            if path == "/api/update/check":
+                status = ctx.updater.check_for_update()
+                self._send_json(HTTPStatus.OK, status)
+                return
+
+            if path == "/api/update/apply":
+                ok, msg = ctx.updater.apply_update()
+                status = ctx.updater.get_status()
+                if ok:
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"ok": True, "message": msg, "status": status},
+                    )
+                else:
+                    self._send_json(
+                        HTTPStatus.CONFLICT,
+                        {"ok": False, "error": msg, "status": status},
+                    )
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
 
     return CpMacroRequestHandler
@@ -774,10 +804,13 @@ class WebServer:
         has_saved_auth_fn: Callable[[], tuple[bool, str]] | None = None,
         bg_ipc_dir: Path | None = None,
         bg_auth_path: Path | None = None,
+        updater: AutoUpdater | None = None,
+        auto_check_updates_on_start: bool = True,
     ) -> None:
         resolved_ipc_dir = Path(bg_ipc_dir) if bg_ipc_dir is not None else get_bg_ipc_dir()
         resolved_auth_path = Path(bg_auth_path) if bg_auth_path is not None else get_bg_auth_path()
 
+        self._auto_check_updates_on_start = bool(auto_check_updates_on_start)
         self._ctx = _AppContext(
             config_manager=config_manager,
             engine=engine,
@@ -794,6 +827,7 @@ class WebServer:
             or (lambda: has_saved_credentials(auth_path=resolved_auth_path)),
             bg_ipc_dir=resolved_ipc_dir,
             bg_auth_path=resolved_auth_path,
+            updater=updater,
         )
         handler_cls = _make_handler(self._ctx)
         self._httpd = ThreadingHTTPServer((host, port), handler_cls)
@@ -815,6 +849,11 @@ class WebServer:
             daemon=True,
         )
         self._thread.start()
+        if (
+            self._auto_check_updates_on_start
+            and self._ctx.config_manager.get().get("auto_check_updates", True)
+        ):
+            self._ctx.updater.start_background_check(delay_sec=2.0)
 
     def serve_forever(self) -> None:
         self._httpd.serve_forever()

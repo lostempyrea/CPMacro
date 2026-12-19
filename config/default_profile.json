@@ -8,7 +8,7 @@
   "type_speed_qty": false,
   "use_add_everything": true,
   "enable_scheduled_purge": true,
-  "purge_interval_minutes": 5.0,
+  "purge_interval_minutes": 3.0,
   "keep_rage_count": 5,
   "keep_diaboli_count": 3,
   "max_deletes_per_purge": 25,
@@ -19,6 +19,7 @@
   "private_server_link": "",
   "close_local_roblox_on_bg": true,
   "eco_capture_mode": true,
+  "auto_check_updates": true,
   "resource_opt": {
     "enabled": true,
     "roblox_cpu_cap_percent": 35,
@@ -49,28 +50,41 @@
     "skip_loading_clicks": false,
     "freeze_timeout_sec": 90.0,
     "join_timeout_sec": 180.0,
+    "auto_retry_after_pause_sec": 10.0,
     "verify_cauldron_after_walk": true,
     "re_walk_if_reopen_fails": true,
     "auto_configure_aura_filter": true,
-    "aura_filter_targets": ["Rage", "Diaboli"],
+    "aura_filter_targets": [
+      "Rage",
+      "Diaboli"
+    ],
     "stella_portal_steps": [
       {
-        "keys": ["d"],
+        "keys": [
+          "d"
+        ],
         "ms": 700,
         "wait_ms": 80
       },
       {
-        "keys": ["w"],
+        "keys": [
+          "w"
+        ],
         "ms": 2800,
         "wait_ms": 80
       },
       {
-        "keys": ["w", "a"],
+        "keys": [
+          "w",
+          "a"
+        ],
         "ms": 950,
         "wait_ms": 80
       },
       {
-        "keys": ["w"],
+        "keys": [
+          "w"
+        ],
         "ms": 1400,
         "wait_ms": 120
       },
@@ -79,50 +93,163 @@
         "ms": 1800
       },
       {
-        "keys": ["w"],
+        "keys": [
+          "w"
+        ],
         "ms": 1100,
         "wait_ms": 150
       }
     ]
   },
   "coords": {
-    "cauldron_open_recipe_btn": [0.1115, 0.7630],
-    "cauldron_search_input": [0.8300, 0.2468],
-    "cauldron_rage_recipe": [0.8500, 0.3200],
-    "speed_qty_input": [0.5297, 0.3994],
-    "speed_add_btn": [0.5813, 0.3994],
-    "diaboli_add_btn": [0.5813, 0.448],
-    "rage_add_btn": [0.5813, 0.4975],
-    "add_everything_btn": [0.4359, 0.6329],
-    "craft_btn": [0.5646, 0.6329],
-    "modal_close_btn": [0.6117, 0.3630],
-    "cauldron_close_btn": [0.9651, 0.1635],
-    "auto_roll_btn": [0.3937, 0.9118],
-    "storage_open_btn": [0.0177, 0.3677],
-    "storage_search_input": [0.5727, 0.3398],
-    "storage_slot_1": [0.4268, 0.3986],
-    "storage_purge_slot": [0.6372, 0.3986],
-    "storage_lock_indicator": [0.3255, 0.6593],
-    "storage_remove_btn": [0.3255, 0.6231],
-    "storage_confirm_btn": [0.4492, 0.5463],
-    "storage_close_btn": [0.7359, 0.2759],
-    "popup_equip_btn": [0.4003, 0.8532],
-    "popup_skip_btn": [0.6003, 0.8514],
-    "play_btn": [0.138, 0.9255],
-    "disconnect_reconnect_btn": [0.56, 0.58],
-    "collection_btn": [0.0177, 0.425],
-    "exit_collection_btn": [0.2008, 0.1181],
-    "chat_toggle_btn": [0.0727, 0.0315],
-    "daily_rewards_close_btn": [0.7344, 0.3593],
-    "respawn_confirm_btn": [0.4430, 0.4495],
-    "esc_respawn_btn": [0.5000, 0.8095],
-    "hud_menu_btn": [0.0177, 0.6181],
-    "menu_settings_btn": [0.5000, 0.5444],
-    "settings_rolling_tab": [0.3346, 0.3500],
-    "settings_aura_filter_open_btn": [0.6518, 0.6528],
-    "aura_filter_scroll_point": [0.4500, 0.5000],
-    "aura_filter_close_btn": [0.6885, 0.3204],
-    "skip_loading_btn": [0.5, 0.752]
+    "cauldron_open_recipe_btn": [
+      0.1115,
+      0.763
+    ],
+    "cauldron_search_input": [
+      0.83,
+      0.2468
+    ],
+    "cauldron_rage_recipe": [
+      0.85,
+      0.32
+    ],
+    "speed_qty_input": [
+      0.5297,
+      0.3994
+    ],
+    "speed_add_btn": [
+      0.5813,
+      0.3994
+    ],
+    "diaboli_add_btn": [
+      0.5813,
+      0.448
+    ],
+    "rage_add_btn": [
+      0.5813,
+      0.4975
+    ],
+    "add_everything_btn": [
+      0.4359,
+      0.6329
+    ],
+    "craft_btn": [
+      0.5646,
+      0.6329
+    ],
+    "modal_close_btn": [
+      0.6117,
+      0.363
+    ],
+    "cauldron_close_btn": [
+      0.9651,
+      0.1635
+    ],
+    "auto_roll_btn": [
+      0.3937,
+      0.9118
+    ],
+    "storage_open_btn": [
+      0.0177,
+      0.3677
+    ],
+    "storage_search_input": [
+      0.5727,
+      0.3398
+    ],
+    "storage_slot_1": [
+      0.4268,
+      0.3986
+    ],
+    "storage_purge_slot": [
+      0.6372,
+      0.3986
+    ],
+    "storage_lock_indicator": [
+      0.3255,
+      0.6593
+    ],
+    "storage_remove_btn": [
+      0.3255,
+      0.6231
+    ],
+    "storage_confirm_btn": [
+      0.4492,
+      0.5463
+    ],
+    "storage_close_btn": [
+      0.7359,
+      0.2759
+    ],
+    "popup_equip_btn": [
+      0.4003,
+      0.8532
+    ],
+    "popup_skip_btn": [
+      0.6003,
+      0.8514
+    ],
+    "play_btn": [
+      0.138,
+      0.9255
+    ],
+    "disconnect_reconnect_btn": [
+      0.56,
+      0.58
+    ],
+    "collection_btn": [
+      0.0177,
+      0.425
+    ],
+    "exit_collection_btn": [
+      0.2008,
+      0.1181
+    ],
+    "chat_toggle_btn": [
+      0.0727,
+      0.0315
+    ],
+    "daily_rewards_close_btn": [
+      0.7344,
+      0.3593
+    ],
+    "respawn_confirm_btn": [
+      0.443,
+      0.4495
+    ],
+    "esc_respawn_btn": [
+      0.5,
+      0.8095
+    ],
+    "hud_menu_btn": [
+      0.0177,
+      0.6181
+    ],
+    "menu_settings_btn": [
+      0.5,
+      0.5444
+    ],
+    "settings_rolling_tab": [
+      0.3346,
+      0.35
+    ],
+    "settings_aura_filter_open_btn": [
+      0.6518,
+      0.6528
+    ],
+    "aura_filter_scroll_point": [
+      0.45,
+      0.5
+    ],
+    "aura_filter_close_btn": [
+      0.6885,
+      0.3204
+    ],
+    "skip_loading_btn": [
+      0.5,
+      0.752
+    ]
   },
   "storage_grid": {
     "cols": 8,
@@ -130,43 +257,154 @@
     "dy": 0.0845
   },
   "rois": {
-    "popup_aura_title_roi": [0.30, 0.22, 0.40, 0.20],
-    "popup_buttons_roi": [0.30, 0.81, 0.40, 0.08],
-    "craft_btn_roi": [0.5026, 0.6130, 0.1245, 0.0407],
-    "purge_slot_roi": [0.6205, 0.3674, 0.0333, 0.0624],
-    "lock_badge_roi": [0.2599, 0.6463, 0.1302, 0.0260],
-    "play_btn_roi": [0.015, 0.85, 0.27, 0.13],
-    "auto_roll_roi": [0.335, 0.885, 0.118, 0.055],
-    "disconnect_modal_roi": [0.34, 0.34, 0.32, 0.32],
-    "disconnect_btn_roi": [0.38, 0.54, 0.24, 0.09],
-    "collection_scroll_roi": [0.0203, 0.1435, 0.2, 0.8009],
-    "chat_box_roi": [0.008, 0.055, 0.26, 0.24],
-    "aura_filter_list_roi": [0.3050, 0.3400, 0.2200, 0.3500]
+    "popup_aura_title_roi": [
+      0.3,
+      0.22,
+      0.4,
+      0.4
+    ],
+    "popup_buttons_roi": [
+      0.3,
+      0.81,
+      0.4,
+      0.08
+    ],
+    "craft_btn_roi": [
+      0.5026,
+      0.613,
+      0.1245,
+      0.0407
+    ],
+    "purge_slot_roi": [
+      0.6205,
+      0.3674,
+      0.0333,
+      0.0624
+    ],
+    "lock_badge_roi": [
+      0.2599,
+      0.6463,
+      0.1302,
+      0.026
+    ],
+    "play_btn_roi": [
+      0.015,
+      0.85,
+      0.27,
+      0.13
+    ],
+    "auto_roll_roi": [
+      0.335,
+      0.885,
+      0.118,
+      0.055
+    ],
+    "disconnect_modal_roi": [
+      0.34,
+      0.34,
+      0.32,
+      0.32
+    ],
+    "disconnect_btn_roi": [
+      0.38,
+      0.54,
+      0.24,
+      0.09
+    ],
+    "collection_scroll_roi": [
+      0.0203,
+      0.1435,
+      0.2,
+      0.8009
+    ],
+    "chat_box_roi": [
+      0.008,
+      0.055,
+      0.26,
+      0.24
+    ],
+    "aura_filter_list_roi": [
+      0.305,
+      0.34,
+      0.22,
+      0.35
+    ]
   },
   "colors": {
     "craft_active_green": {
-      "bgr": [100, 195, 45],
-      "tol": [65, 65, 65]
+      "bgr": [
+        100,
+        195,
+        45
+      ],
+      "tol": [
+        65,
+        65,
+        65
+      ]
     },
     "popup_skip_red": {
-      "bgr": [68, 68, 239],
-      "tol": [75, 75, 65]
+      "bgr": [
+        68,
+        68,
+        239
+      ],
+      "tol": [
+        75,
+        75,
+        65
+      ]
     },
     "popup_equip_green": {
-      "bgr": [129, 185, 16],
-      "tol": [75, 70, 70]
+      "bgr": [
+        129,
+        185,
+        16
+      ],
+      "tol": [
+        75,
+        70,
+        70
+      ]
     },
     "slot_empty_dark": {
-      "bgr": [20, 26, 25],
-      "tol": [25, 25, 25]
+      "bgr": [
+        20,
+        26,
+        25
+      ],
+      "tol": [
+        25,
+        25,
+        25
+      ]
     },
     "rage_card_accent": {
-      "bgr": [55, 75, 225],
-      "tol": [65, 75, 65]
+      "bgr": [
+        55,
+        75,
+        225
+      ],
+      "tol": [
+        65,
+        75,
+        65
+      ]
     },
     "locked_gold_indicator": {
-      "bgr": [40, 190, 245],
-      "tol": [60, 65, 55]
+      "bgr": [
+        40,
+        190,
+        245
+      ],
+      "tol": [
+        60,
+        65,
+        55
+      ]
     }
-  }
+  },
+  "active_potion": "rage_potion",
+  "add_interval_ms": 1000,
+  "craft_interval_ms": 3000
 }

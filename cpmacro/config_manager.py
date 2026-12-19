@@ -447,6 +447,11 @@ def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
     elif not isinstance(out.get("eco_capture_mode"), bool):
         raise ValueError("'eco_capture_mode' must be a boolean")
 
+    if "auto_check_updates" not in out:
+        out["auto_check_updates"] = True
+    elif not isinstance(out.get("auto_check_updates"), bool):
+        raise ValueError("'auto_check_updates' must be a boolean")
+
     out["resource_opt"] = _validate_resource_opt(out.get("resource_opt"))
     out["afk_automation"] = _validate_afk_automation(out.get("afk_automation"))
 
