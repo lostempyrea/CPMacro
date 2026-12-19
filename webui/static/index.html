@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CPMacro — Chế Rage Potion tự động</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>CPMacro</h1>
+        <p class="subtitle">Chế Rage Potion tự động</p>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="dashboard" role="tab" aria-selected="true">Điều khiển</button>
+        <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false">Cài đặt</button>
+        <button class="tab-btn" data-tab="calibrate" role="tab" aria-selected="false">Hiệu chỉnh</button>
+      </nav>
+
+      <div class="topbar-right">
+        <span class="hotkey-hint"><kbd class="keycap">F1</kbd> Chạy / Tạm dừng</span>
+        <span class="hotkey-hint"><kbd class="keycap">F3</kbd> Dừng</span>
+        <div id="stateBadge" class="state-badge state-stopped">STOPPED</div>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- TAB 1: ĐIỀU KHIỂN -->
+      <section id="tab-dashboard" class="tab-panel active">
+        <div id="errorBanner" class="alert hidden"></div>
+
+        <div class="command-grid">
+          <!-- Left card: Phiên chạy ngầm -->
+          <div class="card">
+            <div class="card-header">
+              <h2>Phiên chạy ngầm</h2>
+              <span id="childSessionBadge" class="quiet-status">Đang kiểm tra</span>
+            </div>
+
+            <div class="field">
+              <label for="bgPrivateServerLink">Link Private Server</label>
+              <input
+                id="bgPrivateServerLink"
+                type="url"
+                class="input"
+                placeholder="https://www.roblox.com/share?code=..."
+              />
+            </div>
+
+            <div class="action-row-2">
+              <button id="btnLaunchChildSession" type="button" class="btn btn-secondary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <line x1="8" y1="21" x2="16" y2="21" />
+                  <line x1="12" y1="17" x2="12" y2="21" />
+                </svg>
+                <span>Mở Roblox ngầm</span>
+              </button>
+              <button id="btnStopChildSession" type="button" class="btn btn-danger">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="1" />
+                </svg>
+                <span>Đóng ngầm</span>
+              </button>
+            </div>
+
+            <div class="inline-status">
+              <span>Worker: <strong id="bgWorkerActive">Chưa chạy</strong></span>
+              <span>·</span>
+              <span>Roblox: <strong id="bgRobloxReady">Chưa mở</strong></span>
+            </div>
+
+            <details id="bgAuthDetails" class="sub-details">
+              <summary>
+                <span>Mật khẩu Windows</span>
+                <span id="bgAuthBadge" class="pill missing">
+                  <span class="pill-dot"></span>
+                  <span>Chưa lưu mật khẩu</span>
+                </span>
+              </summary>
+              <div class="sub-details-body">
+                <div class="attach-row">
+                  <input
+                    id="bgWinPassword"
+                    type="password"
+                    autocomplete="current-password"
+                    class="input"
+                    placeholder="Mật khẩu Windows (không phải PIN)"
+                  />
+                  <button id="btnSaveBgAuth" type="button" class="btn btn-secondary btn-sm">Lưu mật khẩu</button>
+                </div>
+                <div class="diag-line">
+                  <span>Phiên: <strong id="bgCurrentSession">Console Desktop</strong></span>
+                  <span>·</span>
+                  <span>Child: <strong id="bgChildEnabled">--</strong></span>
+                  <span>·</span>
+                  <span>Host: <strong id="bgHostReady">--</strong></span>
+                </div>
+              </div>
+            </details>
+
+            <div id="childSessionMsg" class="toast hidden"></div>
+          </div>
+
+          <!-- Right card: Điều khiển macro -->
+          <div class="card">
+            <div class="card-header">
+              <h2>Điều khiển macro</h2>
+              <span id="activeInputMode" class="mono-meta">background</span>
+            </div>
+
+            <button id="btnStartFullAfk" type="button" class="btn btn-primary btn-hero">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="6 3 20 12 6 21 6 3" />
+              </svg>
+              <span>Chạy Full AFK</span>
+            </button>
+
+            <div class="action-row-3">
+              <button id="btnStart" type="button" class="btn btn-secondary">
+                <span>Bắt đầu</span>
+                <kbd class="keycap">F1</kbd>
+              </button>
+              <button id="btnPause" type="button" class="btn btn-secondary">Tạm dừng</button>
+              <button id="btnStop" type="button" class="btn btn-danger">
+                <span>Dừng</span>
+                <kbd class="keycap">F3</kbd>
+              </button>
+            </div>
+
+            <div class="action-row-3">
+              <button id="btnWalkNow" type="button" class="btn btn-secondary btn-sm">Đi tới Vạc</button>
+              <button id="btnPurgeNow" type="button" class="btn btn-secondary btn-sm">Dọn Rage</button>
+              <button id="btnConfigureAuraFilter" type="button" class="btn btn-secondary btn-sm">Keep Rage / Diaboli</button>
+            </div>
+
+            <label class="inline-check">
+              <input id="dash_skip_loading" type="checkbox" />
+              <span>Bỏ qua màn hình tải khi vào game</span>
+            </label>
+            <div id="dashSkipStatus" class="hint hidden"></div>
+          </div>
+        </div>
+
+        <!-- 4-Stat Strip -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Lượt craft</span>
+            <span id="statCrafts" class="stat-value">0</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Rage đã dọn</span>
+            <span id="statPurged" class="stat-value">0</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Dọn tiếp theo</span>
+            <span id="statNextPurge" class="stat-value">0s</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Thời gian chạy</span>
+            <span id="statUptime" class="stat-value">0s</span>
+          </div>
+        </div>
+
+        <!-- 1-Row Live Telemetry Strip -->
+        <div class="telemetry-bar">
+          <div class="telemetry-metrics">
+            <div class="telemetry-item">
+              <span class="telemetry-name">Roblox</span>
+              <span id="resRobloxCpu" class="telemetry-val">--</span>
+              <span class="telemetry-sep">/</span>
+              <span id="resRobloxRam" class="telemetry-val">--</span>
+            </div>
+            <div class="telemetry-item">
+              <span class="telemetry-name">CPMacro</span>
+              <span id="resCpMacroCpu" class="telemetry-val">--</span>
+              <span class="telemetry-sep">/</span>
+              <span id="resCpMacroRam" class="telemetry-val">--</span>
+            </div>
+            <span id="resLimitsSummary" class="telemetry-limits">--</span>
+          </div>
+          <div class="telemetry-actions">
+            <span id="resOptMsg" class="toast hidden"></span>
+            <button id="btnOptimizeNow" type="button" class="btn btn-secondary btn-sm">Dọn RAM</button>
+          </div>
+        </div>
+
+        <!-- Collapsible Manual Window Attach -->
+        <details class="collapsible-card">
+          <summary>
+            <span>Gắn cửa sổ thủ công</span>
+            <span id="windowStatus" class="mono-meta">DETACHED</span>
+          </summary>
+          <div class="collapsible-body">
+            <div class="attach-row">
+              <select id="windowSelect" class="input"></select>
+              <button id="btnRefreshWindows" type="button" class="btn btn-secondary btn-sm">Quét lại</button>
+              <button id="btnAttach" type="button" class="btn btn-secondary btn-sm">Gắn cửa sổ</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- TAB 2: CÀI ĐẶT -->
+      <section id="tab-settings" class="tab-panel">
+        <form id="settingsForm" class="card">
+          <div class="card-header">
+            <h2>Cài đặt</h2>
+            <div class="btn-group">
+              <button type="button" id="btnResetDefaults" class="btn btn-secondary btn-sm">Khôi phục mặc định</button>
+              <button type="submit" class="btn btn-primary btn-sm">Lưu cài đặt</button>
+            </div>
+          </div>
+
+          <!-- Group 1: Lọc kho Rage -->
+          <div class="settings-group">
+            <h3 class="settings-section-title">Lọc kho Rage</h3>
+            <div class="checkbox-row">
+              <label><input id="cfg_enable_scheduled_purge" type="checkbox" checked /> Bật dọn Rage định kỳ</label>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="cfg_purge_interval_minutes">Chu kỳ dọn Rage (phút: 0.5 – 60)</label>
+                <input id="cfg_purge_interval_minutes" type="number" step="0.5" min="0.5" max="60" class="input" value="5" />
+              </div>
+              <div class="field">
+                <label for="cfg_keep_rage_count">Số Rage giữ lại (1 – 12)</label>
+                <input id="cfg_keep_rage_count" type="number" min="1" max="12" class="input" value="5" />
+              </div>
+              <div class="field">
+                <label for="cfg_keep_diaboli_count">Số Diaboli giữ lại (1 – 12)</label>
+                <input id="cfg_keep_diaboli_count" type="number" min="1" max="12" class="input" value="3" />
+              </div>
+              <div class="field">
+                <label for="cfg_max_deletes_per_purge">Tối đa xóa mỗi lần dọn</label>
+                <input id="cfg_max_deletes_per_purge" type="number" min="1" max="200" class="input" value="25" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Group 2: Craft & đường đi -->
+          <div class="settings-group">
+            <h3 class="settings-section-title">Craft và đường đi</h3>
+            <div class="checkbox-row">
+              <label><input id="cfg_use_add_everything" type="checkbox" checked /> Dùng nút Add Everything</label>
+              <label><input id="cfg_afk_skip_loading" type="checkbox" /> Bỏ qua màn hình tải khi vào game</label>
+              <label><input id="cfg_afk_auto_walk" type="checkbox" /> Tự đi từ Spawn tới Vạc Stella</label>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="cfg_afk_route_preset">Tuyến đường đi tới Vạc</label>
+                <select id="cfg_afk_route_preset" class="input">
+                  <option value="mmacro_free" selected>MMacro chuẩn — Không VIP (1.25x)</option>
+                  <option value="mmacro_vip">MMacro VIP (1.0x)</option>
+                  <option value="mmacro_abyssal">MMacro Abyssal Hunter</option>
+                  <option value="custom">Tùy chỉnh JSON bên dưới</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cfg_click_delay_ms">Độ trễ giữa các click (ms)</label>
+                <input id="cfg_click_delay_ms" type="number" min="0" max="5000" class="input" value="65" />
+              </div>
+              <div class="field">
+                <label for="cfg_cycle_delay_ms">Độ trễ mỗi vòng craft (ms)</label>
+                <input id="cfg_cycle_delay_ms" type="number" min="0" max="10000" class="input" value="180" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Group 3: Tài nguyên hệ thống -->
+          <div class="settings-group">
+            <h3 class="settings-section-title">Tài nguyên hệ thống</h3>
+            <div class="checkbox-row">
+              <label><input id="cfg_res_enabled" type="checkbox" checked /> Bật giới hạn CPU cho Roblox (Job Object)</label>
+              <label><input id="cfg_res_kill_startup" type="checkbox" checked /> Tắt ứng dụng startup thừa trong Child Session</label>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="cfg_res_cpu_cap">Giới hạn CPU Roblox (%: 5 – 100)</label>
+                <input id="cfg_res_cpu_cap" type="number" min="5" max="100" class="input" value="35" />
+              </div>
+              <div class="field">
+                <label for="cfg_res_max_cores">Số nhân CPU tối đa (0 = không giới hạn)</label>
+                <input id="cfg_res_max_cores" type="number" min="0" max="64" class="input" value="2" />
+              </div>
+              <div class="field">
+                <label for="cfg_res_ram_trim_sec">Chu kỳ dọn RAM tự động (giây, 0 = tắt)</label>
+                <input id="cfg_res_ram_trim_sec" type="number" min="0" max="3600" class="input" value="60" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Advanced Settings (closed by default) -->
+          <details class="advanced-section">
+            <summary>
+              <span>Cài đặt nâng cao</span>
+              <span class="quiet-status">Input, Vision, FPS Cap, AFK chi tiết</span>
+            </summary>
+            <div class="advanced-body">
+              <div class="settings-group">
+                <h3 class="settings-section-title">Input, Vision và thông báo</h3>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="cfg_input_mode">Chế độ Input</label>
+                    <select id="cfg_input_mode" class="input">
+                      <option value="background" selected>Background Only (Không chiếm chuột phím)</option>
+                      <option value="win32_background">Win32 Background (Gửi HWND nền)</option>
+                      <option value="smart_idle">Smart Idle-Safe (Desktop chính)</option>
+                      <option value="turbo_direct">Turbo Direct (Local RDP / Treo riêng)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="cfg_click_hold_ms">Thời gian giữ chuột (ms)</label>
+                    <input id="cfg_click_hold_ms" type="number" min="5" max="1000" class="input" value="35" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_idle_wait_ms">Chờ ngừng tay Smart Idle (ms)</label>
+                    <input id="cfg_idle_wait_ms" type="number" min="0" max="10000" class="input" value="450" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_anti_afk_interval_sec">Chu kỳ Anti-AFK Space (giây)</label>
+                    <input id="cfg_anti_afk_interval_sec" type="number" step="1" min="5" max="600" class="input" value="55" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_template_match_threshold">Ngưỡng khớp ảnh mẫu (0.50 – 0.99)</label>
+                    <input id="cfg_template_match_threshold" type="number" step="0.01" min="0.5" max="0.99" class="input" value="0.82" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_notify_every_n_crafts">Báo Discord mỗi N lần craft (0 = tắt)</label>
+                    <input id="cfg_notify_every_n_crafts" type="number" min="0" max="10000" class="input" value="10" />
+                  </div>
+                  <div class="field field-span-3">
+                    <label for="cfg_discord_webhook_url">Discord Webhook URL</label>
+                    <input id="cfg_discord_webhook_url" type="url" placeholder="https://discord.com/api/webhooks/..." class="input" />
+                  </div>
+                </div>
+                <div class="checkbox-row">
+                  <label><input id="cfg_type_speed_qty" type="checkbox" /> Nhập số lượng Speed Potion (1)</label>
+                  <label><input id="cfg_send_wm_activate" type="checkbox" checked /> Gửi WM_ACTIVATE trong Win32 Background</label>
+                  <label><input id="cfg_close_local_roblox_on_bg" type="checkbox" checked /> Tự đóng Roblox trên Desktop chính khi chạy ngầm</label>
+                  <label><input id="cfg_eco_capture_mode" type="checkbox" checked /> Chế độ Eco Capture (giảm tần suất chụp khi chờ)</label>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <h3 class="settings-section-title">Ưu tiên tiến trình và FPS Cap</h3>
+                <div class="checkbox-row">
+                  <label><input id="cfg_res_boost_walk" type="checkbox" checked /> Boost CPU 100% khi Join / Đi tới Vạc / Reconnect</label>
+                  <label><input id="cfg_res_cleanup_webview2" type="checkbox" checked /> Tự dọn WebView2 dư thừa trong Child Session</label>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="cfg_res_priority">Mức ưu tiên tiến trình Roblox</label>
+                    <select id="cfg_res_priority" class="input">
+                      <option value="normal">Normal (Bình thường)</option>
+                      <option value="below_normal" selected>Below Normal (Khuyên dùng)</option>
+                      <option value="idle">Idle / Low (Tiết kiệm tối đa)</option>
+                    </select>
+                  </div>
+                  <div class="field field-span-2">
+                    <label for="cfg_res_fps_cap">Giới hạn FPS Roblox (ClientAppSettings.json: 0 = gốc, 10 – 240)</label>
+                    <div class="input-action-row">
+                      <input id="cfg_res_fps_cap" type="number" min="0" max="240" class="input" value="0" />
+                      <button id="btnApplyFpsCap" type="button" class="btn btn-secondary btn-sm">Áp dụng FPS Cap</button>
+                      <button id="btnClearFpsCap" type="button" class="btn btn-secondary btn-sm">Khôi phục FPS gốc</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <h3 class="settings-section-title">Tự động Full AFK nâng cao</h3>
+                <div class="checkbox-row">
+                  <label><input id="cfg_afk_auto_click_play" type="checkbox" checked /> Tự bấm nút Play khi vào game</label>
+                  <label><input id="cfg_afk_auto_enable_auto_roll" type="checkbox" checked /> Tự bật Auto Roll nếu đang tắt</label>
+                  <label><input id="cfg_afk_auto_open_cauldron" type="checkbox" checked /> Tự bấm F mở Vạc khi bắt đầu</label>
+                  <label><input id="cfg_afk_auto_reconnect" type="checkbox" checked /> Tự kết nối lại khi mất mạng</label>
+                  <label><input id="cfg_afk_reset_before_walk" type="checkbox" checked /> Reset nhân vật (Esc → R → Enter) trước khi đi</label>
+                  <label><input id="cfg_afk_align_camera" type="checkbox" checked /> Căn camera qua Collection (MMacro)</label>
+                  <label><input id="cfg_afk_tilt_up" type="checkbox" checked /> Nghiêng camera từ trên xuống (MMacro)</label>
+                  <label><input id="cfg_afk_log_watcher" type="checkbox" checked /> Theo dõi log Roblox phát hiện Join/Disconnect</label>
+                  <label><input id="cfg_afk_smart_start" type="checkbox" checked /> Tự nhận diện ngữ cảnh thông minh khi Start</label>
+                  <label><input id="cfg_afk_verify_cauldron" type="checkbox" checked /> Kiểm tra UI Vạc sau khi đi bộ</label>
+                  <label><input id="cfg_afk_rewalk_on_fail" type="checkbox" checked /> Tự đi lại từ Spawn nếu mở lại Vạc thất bại sau Purge</label>
+                  <label><input id="cfg_afk_auto_aura_filter" type="checkbox" checked /> Tự bật Keep Rage và Diaboli trong Aura Filter</label>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="cfg_afk_walkspeed">Hệ số tốc độ chạy (0.50 – 3.00)</label>
+                    <input id="cfg_afk_walkspeed" type="number" step="0.05" min="0.5" max="3.0" class="input" value="1.0" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_afk_respawn_wait_ms">Chờ hồi sinh sau Reset (ms: 1000 – 20000)</label>
+                    <input id="cfg_afk_respawn_wait_ms" type="number" min="1000" max="20000" class="input" value="5500" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_afk_walk_retries">Số lần thử lại đi tới Vạc (1 – 5)</label>
+                    <input id="cfg_afk_walk_retries" type="number" min="1" max="5" step="1" class="input" value="3" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_afk_rejoin_grace">Chờ log tự nối lại trước Relaunch (giây: 0 – 30)</label>
+                    <input id="cfg_afk_rejoin_grace" type="number" min="0" max="30" step="0.5" class="input" value="5" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_afk_freeze_timeout">Watchdog treo khung hình (giây: 0 – 600, 0 = tắt)</label>
+                    <input id="cfg_afk_freeze_timeout" type="number" min="0" max="600" step="5" class="input" value="90" />
+                  </div>
+                  <div class="field">
+                    <label for="cfg_afk_join_timeout">Chờ tải và vào game tối đa (giây: 10 – 300)</label>
+                    <input id="cfg_afk_join_timeout" type="number" min="10" max="300" step="5" class="input" value="120" />
+                  </div>
+                  <div class="field field-span-3">
+                    <label for="cfg_stella_portal_steps">Chuỗi bước đi Spawn → Stella's Portal (JSON Array)</label>
+                    <textarea id="cfg_stella_portal_steps" class="input code-textarea" spellcheck="false"></textarea>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <div id="settingsToast" class="toast hidden"></div>
+        </form>
+      </section>
+
+      <!-- TAB 3: HIỆU CHỈNH -->
+      <section id="tab-calibrate" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <h2>Hiệu chỉnh tọa độ &amp; ảnh mẫu</h2>
+            <button id="btnTakeSnapshot" type="button" class="btn btn-primary btn-sm">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                <circle cx="12" cy="13" r="3" />
+              </svg>
+              <span>Chụp ảnh Roblox</span>
+            </button>
+          </div>
+
+          <div class="cal-toolbar">
+            <div class="mode-switch">
+              <button id="modePointBtn" type="button" class="btn btn-sm btn-tab-active">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M12 2v4" />
+                  <path d="M12 18v4" />
+                  <path d="M2 12h4" />
+                  <path d="M18 12h4" />
+                </svg>
+                <span>Đặt điểm</span>
+              </button>
+              <button id="modeCropBtn" type="button" class="btn btn-sm btn-secondary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+                  <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+                </svg>
+                <span>Cắt ảnh mẫu</span>
+              </button>
+            </div>
+
+            <div id="pointControls" class="inline-controls">
+              <select id="coordSelect" class="input"></select>
+              <button id="btnTestClick" type="button" class="btn btn-secondary btn-sm">Test Click</button>
+            </div>
+
+            <div id="cropControls" class="inline-controls hidden">
+              <select id="templateSelect" class="input">
+                <option value="rage_roll.png">rage_roll.png (Bắt buộc cho Auto Skip)</option>
+                <option value="diaboli_roll.png">diaboli_roll.png (Bắt buộc cho Auto Skip)</option>
+                <option value="skip_btn.png">skip_btn.png (Nút Skip)</option>
+                <option value="rage_card.png">rage_card.png (Thẻ Rage trong Storage)</option>
+                <option value="locked_badge.png">locked_badge.png (Biểu tượng khóa)</option>
+                <option value="play_btn.png">play_btn.png (Nút Play màn hình chính)</option>
+                <option value="auto_roll_on.png">auto_roll_on.png (Trạng thái Auto Roll đang bật)</option>
+                <option value="disconnect_dialog.png">disconnect_dialog.png (Hộp thoại Mất kết nối)</option>
+                <option value="add_everything_btn.png">add_everything_btn.png (Nút Add Everything)</option>
+              </select>
+              <button id="btnSaveCrop" type="button" class="btn btn-primary btn-sm">Lưu ảnh mẫu</button>
+            </div>
+          </div>
+
+          <div class="canvas-wrap">
+            <canvas id="calCanvas" width="960" height="540"></canvas>
+          </div>
+
+          <span id="calInfo" class="cal-meta">Bấm lên ảnh để đặt tọa độ chuẩn hóa (rx, ry) hoặc kéo vùng để cắt ảnh mẫu PNG</span>
+
+          <div class="template-footer">
+            <div class="template-footer-head">
+              <span class="template-footer-title">Ảnh mẫu hiện có</span>
+              <span id="templateStatusText" class="quiet-status">Chưa kiểm tra</span>
+            </div>
+            <div id="templatePills" class="pill-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

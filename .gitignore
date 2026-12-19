@@ -1,0 +1,30 @@
+# Personal data & runtime state
+config/bg_auth.dat
+config/*.dat
+config/user_profile.json
+config/bg_ipc/
+logs/
+*.log
+.env
+.env.*
+
+# Dev, tests & internal docs
+.agents/
+docs/
+tests/
+pyproject.toml
+/templates/
+
+# Build artifacts & caches
+build/
+dist/
+bin/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
