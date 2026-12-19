@@ -101,8 +101,10 @@
     el.className = "state-badge";
     if (state === "STOPPED") el.classList.add("state-stopped");
     else if (state === "PAUSED") el.classList.add("state-paused");
+    else if (state === "OUT_OF_POTIONS") el.classList.add("state-paused");
     else if (state === "RARE_AURA_PAUSED") el.classList.add("state-emergency");
     else if (state === "DISCONNECT_RECOVERY") el.classList.add("state-warning");
+    else if (state === "OUT_OF_POTION_CLEANUP") el.classList.add("state-warning");
     else el.classList.add("state-active");
   }
 

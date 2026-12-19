@@ -1486,3 +1486,55 @@ def find_aura_filter_row_y(
             full_ry = roi_ry + (cy_crop / crop_h) * roi_rh
             return max(0.0, min(1.0, float(full_ry)))
     return None
+
+
+def inspect_cauldron_ingredient_row(
+    frame_bgr: np.ndarray,
+    row_y: float,
+    config: dict[str, Any] | None = None,
+) -> str:
+    """Inspect a cauldron ingredient row via pure OpenCV (0 OCR) pixel ratios.
+
+    Returns ``"full"``, ``"not_full"``, or ``"unknown"``.
+    """
+    if frame_bgr is None or frame_bgr.size == 0 or frame_bgr.ndim != 3 or frame_bgr.shape[2] < 3:
+        return "unknown"
+
+    _ = config
+    ry = float(row_y)
+    check_crop = _crop_norm_roi(frame_bgr, [0.4896, ry, 0.0365, 0.0324])
+    add_crop = _crop_norm_roi(frame_bgr, [0.5625, ry + 0.0037, 0.0495, 0.0222])
+    if check_crop.size == 0 or add_crop.size == 0:
+        return "unknown"
+
+    cb = check_crop[:, :, 0].astype(np.int16)
+    cg = check_crop[:, :, 1].astype(np.int16)
+    cr = check_crop[:, :, 2].astype(np.int16)
+    green_mask = (cg >= 100) & ((cg - cr) >= 25) & ((cg - cb) >= 25)
+    green_ratio = float(np.count_nonzero(green_mask)) / float(cg.size)
+
+    add_bgr = add_crop[:, :, :3]
+    ab = add_bgr[:, :, 0]
+    ag = add_bgr[:, :, 1]
+    ar = add_bgr[:, :, 2]
+    white_mask = (ab > 180) & (ag > 180) & (ar > 180)
+    white180_ratio = float(np.count_nonzero(white_mask)) / float(ab.size)
+    max_bgr = int(add_bgr.max())
+
+    if green_ratio >= 0.015 and white180_ratio <= 0.015 and max_bgr <= 130:
+        return "full"
+    if green_ratio < 0.010 and white180_ratio >= 0.035 and max_bgr >= 180:
+        return "not_full"
+    return "unknown"
+
+
+def inspect_cauldron_ingredients(
+    frame_bgr: np.ndarray,
+    row_ys: list[float] | tuple[float, ...],
+    config: dict[str, Any] | None = None,
+) -> dict[float, str]:
+    """Inspect multiple cauldron ingredient rows and map each ``row_y`` to its state."""
+    return {
+        row_y: inspect_cauldron_ingredient_row(frame_bgr, row_y, config)
+        for row_y in row_ys
+    }

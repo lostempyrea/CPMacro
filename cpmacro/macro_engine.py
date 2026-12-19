@@ -42,6 +42,8 @@ class MacroState:
     JOIN_AND_PLAY = "JOIN_AND_PLAY"
     WALK_TO_CAULDRON = "WALK_TO_CAULDRON"
     DISCONNECT_RECOVERY = "DISCONNECT_RECOVERY"
+    OUT_OF_POTION_CLEANUP = "OUT_OF_POTION_CLEANUP"
+    OUT_OF_POTIONS = "OUT_OF_POTIONS"
 
 
 _ACTIVE_STATES = frozenset(
@@ -52,6 +54,7 @@ _ACTIVE_STATES = frozenset(
         MacroState.JOIN_AND_PLAY,
         MacroState.WALK_TO_CAULDRON,
         MacroState.DISCONNECT_RECOVERY,
+        MacroState.OUT_OF_POTION_CLEANUP,
     }
 )
 
@@ -118,6 +121,7 @@ class MacroEngine:
         self._last_reopen_failure: str = ""
         self._aura_filter_configured_this_session: bool = False
         self._pending_aura_filter: bool = False
+        self._out_of_base_potion_name: str = ""
         self._pause_is_manual: bool = False
         self._auto_retry_at: float | None = None
         self._screen_state: str = ScreenState.UNKNOWN
@@ -145,12 +149,22 @@ class MacroEngine:
             verify_or_rewalk_fn=lambda h, c: self._verify_or_rewalk_cauldron(h, c),
             on_craft_triggered_fn=self._on_potion_craft_triggered,
             on_pause_fn=lambda msg: self._set_state(MacroState.PAUSED, msg),
+            on_out_of_base_potion_fn=self._on_out_of_base_potion,
             vision=self._vision,
             stop_event=self._stop_event,
         )
 
         self._thread = threading.Thread(target=self._run_loop, name="MacroEngine", daemon=True)
         self._thread.start()
+
+    def _on_out_of_base_potion(self, base_name: str) -> None:
+        with self._lock:
+            self._out_of_base_potion_name = str(base_name or "Speed Potion")
+            resolved_name = self._out_of_base_potion_name
+        self._set_state(
+            MacroState.OUT_OF_POTION_CLEANUP,
+            f"Đã hết {resolved_name} — đang chuyển Skip và dọn túi.",
+        )
 
     def _on_potion_craft_triggered(self, craft_active: bool, cfg: dict[str, Any]) -> None:
         if not craft_active:
@@ -208,7 +222,11 @@ class MacroEngine:
             now = self._clock()
             cfg = self._config_manager.get()
             afk = cfg.get("afk_automation", {})
-            was_stopped = self._state == MacroState.STOPPED
+            was_stopped = self._state in (MacroState.STOPPED, MacroState.OUT_OF_POTIONS)
+            if was_stopped:
+                self._out_of_base_potion_name = ""
+                if hasattr(self._crafter, "reset_timers"):
+                    self._crafter.reset_timers()
             self._pause_is_manual = False
             self._auto_retry_at = None
             self._just_joined_spawn = False
@@ -306,7 +324,11 @@ class MacroEngine:
                 self._last_error = "Chưa gắn cửa sổ Roblox (HWND)"
                 return False
             now = self._clock()
-            was_stopped = self._state == MacroState.STOPPED
+            was_stopped = self._state in (MacroState.STOPPED, MacroState.OUT_OF_POTIONS)
+            if was_stopped:
+                self._out_of_base_potion_name = ""
+                if hasattr(self._crafter, "reset_timers"):
+                    self._crafter.reset_timers()
             self._pause_is_manual = False
             self._auto_retry_at = None
             if was_stopped:
@@ -659,7 +681,12 @@ class MacroEngine:
                     pass
                 continue
 
-            if state in (MacroState.STOPPED, MacroState.PAUSED, MacroState.RARE_AURA_PAUSED):
+            if state in (
+                MacroState.STOPPED,
+                MacroState.PAUSED,
+                MacroState.RARE_AURA_PAUSED,
+                MacroState.OUT_OF_POTIONS,
+            ):
                 should_auto_retry = False
                 with self._lock:
                     if (
@@ -701,6 +728,8 @@ class MacroEngine:
                     self._step_walk_to_cauldron(hwnd, cfg)  # type: ignore[arg-type]
                 elif state == MacroState.DISCONNECT_RECOVERY:
                     self._step_disconnect_recovery(hwnd, cfg)
+                elif state == MacroState.OUT_OF_POTION_CLEANUP:
+                    self._step_out_of_potion_cleanup(hwnd, cfg)  # type: ignore[arg-type]
                 with self._lock:
                     self._consecutive_loop_errors = 0
             except Exception as exc:
@@ -1831,7 +1860,15 @@ class MacroEngine:
             pass
         return fn(frame, cfg, **kwargs)
 
-    def _purge_excess_rage_in_storage(self, hwnd: int, cfg: dict[str, Any]) -> int:
+    def _purge_excess_rage_in_storage(
+        self,
+        hwnd: int,
+        cfg: dict[str, Any],
+        *,
+        keep_override: int | None = None,
+        max_deletes_override: int | None = None,
+        targets_override: tuple[str, ...] | None = None,
+    ) -> int:
         """Open Storage once and delete excess unlocked Rage (keep N) and Diaboli (keep M)."""
         if (
             not hasattr(self._vision, "inspect_purge_slot")
@@ -1840,7 +1877,12 @@ class MacroEngine:
             return 0
         click_delay = float(cfg.get("click_delay_ms", 65))
         _w = (lambda min_ms: max(click_delay, min_ms)) if click_delay > 0 else (lambda _min_ms: 2.0)
-        max_deletes = int(cfg.get("max_deletes_per_purge", 25))
+        max_deletes = (
+            int(max_deletes_override)
+            if max_deletes_override is not None
+            else int(cfg.get("max_deletes_per_purge", 25))
+        )
+        max_locked_skip = 12 if keep_override == 0 else 4
         deleted = 0
         storage_opened = False
         storage_closed = False
@@ -1870,10 +1912,22 @@ class MacroEngine:
         has_slot_check = hasattr(self._vision, "inspect_storage_slot_at") and slot1_pt is not None
         confirm_pt = coords.get("storage_confirm_btn")
         diaboli_keep = int(cfg.get("keep_diaboli_count", 3))
-        purge_targets: tuple[tuple[str, int | None], ...] = (
-            ("Rage", None),
-            ("Diaboli", diaboli_keep),
-        )
+        if targets_override is not None:
+            purge_targets: tuple[tuple[str, int | None], ...] = tuple(
+                (name, int(keep_override) if keep_override is not None else None)
+                for name in targets_override
+            )
+        elif keep_override is not None:
+            ov = int(keep_override)
+            purge_targets = (
+                ("Rage", ov),
+                ("Diaboli", ov),
+            )
+        else:
+            purge_targets = (
+                ("Rage", None),
+                ("Diaboli", diaboli_keep),
+            )
 
         try:
             for search_term, explicit_keep in purge_targets:
@@ -1952,7 +2006,7 @@ class MacroEngine:
                     if sel_status != "OK" or sel_frame is None:
                         break
                     if self._vision.is_selected_aura_locked(sel_frame, cfg):
-                        if slot_offset < 4:
+                        if slot_offset < max_locked_skip:
                             slot_offset += 1
                             continue
                         break
@@ -2203,6 +2257,16 @@ class MacroEngine:
 
     def _configure_aura_filter_keep(self, hwnd: int, cfg: dict[str, Any]) -> bool:
         """Fail-safe helper to open Aura Filter, scroll to targets, and set Keep ON."""
+        return self._configure_aura_filter(hwnd, cfg, desired_state="keep")
+
+    def _configure_aura_filter(
+        self,
+        hwnd: int,
+        cfg: dict[str, Any],
+        desired_state: str = "keep",
+        targets: list[str] | None = None,
+    ) -> bool:
+        """Fail-safe helper to open Aura Filter, scroll to targets, and set desired_state."""
         if (
             not hwnd
             or not hasattr(self._vision, "find_aura_filter_row_y")
@@ -2224,7 +2288,11 @@ class MacroEngine:
             return False
 
         afk = cfg.get("afk_automation", {})
-        targets_raw = afk.get("aura_filter_targets", ["Rage", "Diaboli"])
+        targets_raw = (
+            targets
+            if targets is not None
+            else afk.get("aura_filter_targets", ["Rage", "Diaboli"])
+        )
         remaining = [str(t).strip() for t in targets_raw if str(t).strip()]
         if not remaining:
             return True
@@ -2278,7 +2346,7 @@ class MacroEngine:
                         if row_ry is None:
                             continue
                         row_state = self._vision.detect_aura_filter_row_state(frame, row_ry, cfg)
-                        if row_state != "keep":
+                        if row_state != desired_state:
                             for _ in range(3):
                                 self._click_norm_pair(hwnd, 0.6833, float(row_ry), cfg)
                                 if not _wait_ui(250):
@@ -2289,7 +2357,7 @@ class MacroEngine:
                                     row_state = self._vision.detect_aura_filter_row_state(
                                         frame, row_ry, cfg
                                     )
-                                    if row_state == "keep":
+                                    if row_state == desired_state:
                                         break
                         remaining.remove(target)
                 if not remaining or step == 10:
@@ -2512,3 +2580,142 @@ class MacroEngine:
             self._last_storage_full_check_ts = now
         if self._is_active():
             self._set_state(MacroState.CAULDRON_SPAM)
+
+    def _step_out_of_potion_cleanup(self, hwnd: int, cfg: dict[str, Any]) -> None:
+        base_name = self._out_of_base_potion_name or "Speed Potion"
+        ingredients = getattr(self._crafter.recipe, "ingredients", ())
+        aura_targets = [
+            ing.aura_filter_name for ing in ingredients if getattr(ing, "aura_filter_name", "")
+        ]
+        if not aura_targets:
+            aura_targets = ["Rage", "Diaboli"]
+
+        click_delay = float(cfg.get("click_delay_ms", 65))
+        _w = (lambda min_ms: max(click_delay, min_ms)) if click_delay > 0 else (lambda _min_ms: 2.0)
+
+        def _click_cancel() -> None:
+            if cfg.get("coords", {}).get("storage_full_cancel_btn") is not None:
+                self._click_coord(hwnd, "storage_full_cancel_btn", cfg)
+            else:
+                self._click_norm_pair(hwnd, 0.5518, 0.7676, cfg)
+
+        def _handle_still_full(check_frame: np.ndarray) -> bool:
+            if (
+                hasattr(self._vision, "detect_storage_full_warning")
+                and self._vision.detect_storage_full_warning(check_frame, cfg)
+            ):
+                _click_cancel()
+                self._sleep_ms(_w(300))
+                msg = (
+                    f"Đã hết {base_name} nhưng túi vẫn đầy aura mới/đã khóa — "
+                    "bấm Equip hiện cảnh báo xóa aura đang mặc. Đã bấm Cancel để bảo vệ và tạm dừng!"
+                )
+                self._discord.send_rare_aura_emergency(check_frame, msg)
+                self._set_state(MacroState.RARE_AURA_PAUSED, msg)
+                return True
+            return False
+
+        self._close_cauldron_all(hwnd, cfg)
+        if not self._is_active():
+            return
+
+        chk_f, chk_s = self._capture_checked(hwnd)
+        if (
+            chk_s == "OK"
+            and chk_f is not None
+            and hasattr(self._vision, "detect_storage_full_warning")
+            and self._vision.detect_storage_full_warning(chk_f, cfg)
+        ):
+            _click_cancel()
+            if not self._sleep_ms(_w(350)):
+                return
+
+        skip_ok = self._configure_aura_filter(
+            hwnd, cfg, desired_state="skip", targets=aura_targets
+        )
+        if not skip_ok and self._is_active():
+            skip_ok = self._configure_aura_filter(
+                hwnd, cfg, desired_state="skip", targets=aura_targets
+            )
+        if not self._is_active():
+            return
+
+        deleted = self._purge_excess_rage_in_storage(
+            hwnd,
+            cfg,
+            keep_override=0,
+            max_deletes_override=100,
+            targets_override=tuple(aura_targets),
+        )
+        if not self._is_active():
+            return
+
+        post_purge_f, post_purge_s = self._capture_checked(hwnd)
+        if post_purge_s == "OK" and post_purge_f is not None:
+            has_sf = (
+                hasattr(self._vision, "detect_storage_full_warning")
+                and self._vision.detect_storage_full_warning(post_purge_f, cfg)
+            )
+            has_popup = (
+                hasattr(self._vision, "detect_equip_skip_popup")
+                and self._vision.detect_equip_skip_popup(post_purge_f, cfg)
+            )
+            if has_sf or has_popup:
+                if has_sf:
+                    _click_cancel()
+                    if not self._sleep_ms(_w(350)):
+                        return
+                self._click_coord(hwnd, "popup_equip_btn", cfg)
+                if not self._sleep_ms(_w(450)):
+                    return
+                post_f, post_s = self._capture_checked(hwnd)
+                if post_s == "OK" and post_f is not None:
+                    if _handle_still_full(post_f):
+                        return
+                    if (
+                        hasattr(self._vision, "detect_equip_skip_popup")
+                        and self._vision.detect_equip_skip_popup(post_f, cfg)
+                    ):
+                        self._click_coord(hwnd, "popup_equip_btn", cfg)
+                        if not self._sleep_ms(_w(450)):
+                            return
+                        post_f2, post_s2 = self._capture_checked(hwnd)
+                        if post_s2 == "OK" and post_f2 is not None:
+                            if _handle_still_full(post_f2):
+                                return
+                            if (
+                                hasattr(self._vision, "detect_equip_skip_popup")
+                                and self._vision.detect_equip_skip_popup(post_f2, cfg)
+                            ):
+                                msg = (
+                                    f"Đã hết {base_name} và đã dọn túi nhưng popup Equip/Delete "
+                                    "vẫn chưa đóng (Fail-Closed Pause)."
+                                )
+                                self._discord.send_rare_aura_emergency(post_f2, msg)
+                                self._set_state(MacroState.RARE_AURA_PAUSED, msg)
+                                return
+                            post_purge_f = post_f2
+                    else:
+                        post_purge_f = post_f
+
+            if (
+                hasattr(self._vision, "is_auto_roll_enabled")
+                and self._vision.is_auto_roll_enabled(post_purge_f, cfg) is False
+            ):
+                self._click_coord(hwnd, "auto_roll_btn", cfg)
+                if not self._sleep_ms(_w(180)):
+                    return
+
+        self._discord.send_status(
+            "CPMacro — Đã hết Speed Potion",
+            (
+                f"Đã hết **{base_name}**. Đã chuyển {', '.join(aura_targets)} về Skip "
+                f"({'OK' if skip_ok else 'chưa xác nhận đủ'}), dọn {deleted} aura chưa khóa, "
+                f"đã craft {self._crafts_triggered} potion. Macro đã dừng sạch."
+            ),
+            color=0xF59E0B,
+        )
+        self._set_state(
+            MacroState.OUT_OF_POTIONS,
+            f"Đã hết {base_name} — đã đưa {', '.join(aura_targets)} về Skip, dọn {deleted} aura và dừng macro.",
+        )

@@ -28,6 +28,7 @@ class PotionCrafter:
         on_pause_fn: Callable[[str], None],
         vision: Any,
         stop_event: threading.Event | None = None,
+        on_out_of_base_potion_fn: Callable[[str], None] | None = None,
     ) -> None:
         self.recipe = recipe
         self._clock = clock_fn
@@ -41,6 +42,7 @@ class PotionCrafter:
         self._verify_or_rewalk = verify_or_rewalk_fn
         self._on_craft_triggered = on_craft_triggered_fn
         self._on_pause = on_pause_fn
+        self._on_out_of_base_potion = on_out_of_base_potion_fn
         self._vision = vision
         self._stop_event = stop_event
 
@@ -48,6 +50,7 @@ class PotionCrafter:
         self._last_craft_ts: float | None = None
         self._reopen_fail_streak: int = 0
         self._consecutive_inactive_crafts: int = 0
+        self._out_of_base_streak: int = 0
 
     def reset_timers(self) -> None:
         """Reset Add/Craft timers and streaks so the next cycle executes immediately."""
@@ -55,6 +58,7 @@ class PotionCrafter:
         self._last_craft_ts = None
         self._reopen_fail_streak = 0
         self._consecutive_inactive_crafts = 0
+        self._out_of_base_streak = 0
 
     def step_craft(self, hwnd: int, cfg: dict[str, Any], frame: Any) -> None:
         """Run one responsive craft tick: verify modal, Add every 1s, Craft every 3s."""
@@ -90,6 +94,7 @@ class PotionCrafter:
                 ok = self._reopen_cauldron(hwnd, cfg)
                 if ok:
                     self._reopen_fail_streak = 0
+                    self._out_of_base_streak = 0
                     self._last_add_ts = None
                     self._last_craft_ts = None
                     return
@@ -116,6 +121,12 @@ class PotionCrafter:
         due_add = self._last_add_ts is None or (now - self._last_add_ts) >= add_interval_sec
         due_craft = self._last_craft_ts is None or (now - self._last_craft_ts) >= craft_interval_sec
 
+        has_ing_det = callable(getattr(self._vision, "inspect_cauldron_ingredient_row", None)) and bool(
+            self.recipe.ingredients
+        )
+        base_ing = next((ing for ing in self.recipe.ingredients if ing.is_base_potion), None)
+        post_add_frame = None
+
         use_add_everything = bool(cfg.get("use_add_everything", True))
         if due_add:
             if use_add_everything:
@@ -137,20 +148,64 @@ class PotionCrafter:
                         return
             self._last_add_ts = self._clock()
 
+            if has_ing_det and base_ing is not None:
+                if not self._sleep_ms(max(click_delay, 250)):
+                    return
+                post_add_frame, pa_status = self._capture_checked(hwnd)
+                if pa_status == "OK" and post_add_frame is not None:
+                    modal_open_now = True
+                    if has_modal_det:
+                        modal_open_now = bool(self._vision.detect_cauldron_modal_open(post_add_frame, cfg))
+                    base_state = self._vision.inspect_cauldron_ingredient_row(
+                        post_add_frame, base_ing.row_y, cfg
+                    )
+                    if base_state == "full":
+                        self._out_of_base_streak = 0
+                    elif base_state == "not_full" and modal_open_now:
+                        self._out_of_base_streak += 1
+                        if self._out_of_base_streak >= max(1, int(self.recipe.out_of_base_confirm_clicks)):
+                            self._out_of_base_streak = 0
+                            if self._on_out_of_base_potion is not None:
+                                self._on_out_of_base_potion(base_ing.name)
+                            return
+
         if due_craft:
-            craft_frame, craft_status = self._capture_checked(hwnd)
+            if post_add_frame is not None:
+                craft_frame, craft_status = post_add_frame, "OK"
+            else:
+                craft_frame, craft_status = self._capture_checked(hwnd)
             if craft_status != "OK" or craft_frame is None:
                 return
             if self._check_popup(craft_frame, cfg):
                 return
 
-            craft_active = bool(self._vision.is_craft_button_active(craft_frame, cfg))
-            self._click_coord(hwnd, "craft_btn", cfg)
-            self._last_craft_ts = self._clock()
+            if has_ing_det:
+                all_full = all(
+                    self._vision.inspect_cauldron_ingredient_row(craft_frame, ing.row_y, cfg) == "full"
+                    for ing in self.recipe.ingredients
+                )
+            else:
+                all_full = True
 
-            if craft_active:
+            craft_active = bool(self._vision.is_craft_button_active(craft_frame, cfg))
+            if all_full and craft_active:
+                self._click_coord(hwnd, "craft_btn", cfg)
+                self._last_craft_ts = self._clock()
                 self._consecutive_inactive_crafts = 0
-                self._on_craft_triggered(True, cfg)
+                if has_ing_det:
+                    if not self._sleep_ms(max(click_delay, 300)):
+                        return
+                    confirm_frame, conf_status = self._capture_checked(hwnd)
+                    if conf_status == "OK" and confirm_frame is not None:
+                        consumed = any(
+                            self._vision.inspect_cauldron_ingredient_row(confirm_frame, ing.row_y, cfg)
+                            != "full"
+                            for ing in self.recipe.ingredients
+                        ) or (not bool(self._vision.is_craft_button_active(confirm_frame, cfg)))
+                        if consumed:
+                            self._on_craft_triggered(True, cfg)
+                else:
+                    self._on_craft_triggered(True, cfg)
             else:
                 self._consecutive_inactive_crafts += 1
                 if use_add_everything and self._consecutive_inactive_crafts >= 15:
