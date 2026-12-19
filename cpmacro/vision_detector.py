@@ -302,6 +302,9 @@ def detect_equip_skip_popup(
         return True
 
     # Real Sol's RNG Eon 1 dark-outlined Equip (left) + red-outlined Delete (right) heuristic
+    if detect_cauldron_modal_open(frame_bgr, config, templates_dir=templates_dir):
+        return False
+
     ch, cw = crop.shape[:2]
     if ch >= 16 and cw >= 60:
         left_box = crop[:, : int(cw * 0.42)]
@@ -313,11 +316,15 @@ def detect_equip_skip_popup(
             np.count_nonzero((rb_r >= 150) & ((rb_r - rb_g) >= 70) & ((rb_r - rb_b) >= 70))
         ) / float(rb_b.size)
         right_dark = float(np.count_nonzero(np.max(right_box, axis=2) <= 45)) / float(rb_b.size)
+        left_dark = float(np.count_nonzero(np.max(left_box, axis=2) <= 45)) / float(
+            left_box.shape[0] * left_box.shape[1]
+        )
         right_hi = float(np.count_nonzero(np.max(right_box, axis=2) >= 180)) / float(rb_b.size)
         left_hi = float(np.count_nonzero(np.max(left_box, axis=2) >= 180)) / float(left_box.shape[0] * left_box.shape[1])
         if (
             0.015 <= right_red_outline <= 0.22
             and right_dark >= 0.15
+            and left_dark >= 0.15
             and 0.012 <= right_hi <= 0.12
             and 0.010 <= left_hi <= 0.12
         ):
@@ -342,6 +349,17 @@ def detect_storage_full_warning(
         header_crop = _crop_norm_roi(frame_bgr, [0.44, 0.63, 0.12, 0.05])
         if _match_template_gray_score(header_crop, header_tpl) >= 0.80:
             return True
+
+    if frame_bgr.ndim != 3 or frame_bgr.shape[2] < 3:
+        return False
+
+    if detect_cauldron_modal_open(
+        frame_bgr,
+        cfg,
+        templates_dir=templates_dir,
+        allow_neutral_craft=False,
+    ):
+        return False
 
     rois = cfg.get("rois", {})
     modal_roi = rois.get("storage_full_warning_roi", [0.35, 0.56, 0.30, 0.24])
@@ -899,9 +917,16 @@ def detect_cauldron_modal_open(
     frame_bgr: np.ndarray,
     config: dict[str, Any],
     templates_dir: Path | str | None = None,
+    *,
+    allow_neutral_craft: bool = True,
 ) -> bool:
     """Return True if Stella's Cauldron crafting modal appears to be open."""
-    if frame_bgr is None or frame_bgr.size == 0:
+    if (
+        frame_bgr is None
+        or frame_bgr.size == 0
+        or frame_bgr.ndim != 3
+        or frame_bgr.shape[2] < 3
+    ):
         return False
 
     rois = config.get("rois", {})
@@ -927,7 +952,7 @@ def detect_cauldron_modal_open(
     craft_active_or_blue = is_craft_button_active(frame_bgr, config) or craft_blue_ratio >= 0.06
 
     craft_neutral_disabled = False
-    if not craft_active_or_blue and craft_crop.size > 0:
+    if allow_neutral_craft and not craft_active_or_blue and craft_crop.size > 0:
         c_max = craft_crop.max(axis=2)
         c_min = craft_crop.min(axis=2)
         c_px = float(c_max.size)

@@ -49,6 +49,9 @@
   let dragStart = null;
   let dragRect = null; // {rx, ry, rw, rh}
   let bgAuthAutoStateInitialized = false;
+  let dismissedUpdateVersion = null;
+  let latestUpdateStatus = null;
+  let updatePollTimer = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -150,6 +153,10 @@
     try {
       const s = await api("/api/status");
       updateStateBadge(s.state);
+      if ($("appVersionBadge") && s.version) {
+        const ver = String(s.version);
+        $("appVersionBadge").textContent = ver.startsWith("v") ? ver : `v${ver}`;
+      }
       if ($("windowStatus")) $("windowStatus").textContent = s.window_status || "DETACHED";
       if ($("activeInputMode")) $("activeInputMode").textContent = s.input_mode || "background";
       if ($("statCrafts")) $("statCrafts").textContent = String(s.crafts_triggered ?? 0);
@@ -341,6 +348,9 @@
     if ($("cfg_eco_capture_mode")) {
       $("cfg_eco_capture_mode").checked = cfg.eco_capture_mode !== false;
     }
+    if ($("cfg_auto_check_updates")) {
+      $("cfg_auto_check_updates").checked = cfg.auto_check_updates !== false;
+    }
 
     const ro = cfg.resource_opt || {};
     if ($("cfg_res_enabled")) $("cfg_res_enabled").checked = ro.enabled !== false;
@@ -501,6 +511,7 @@
         send_wm_activate: $("cfg_send_wm_activate").checked,
         close_local_roblox_on_bg: $("cfg_close_local_roblox_on_bg") ? $("cfg_close_local_roblox_on_bg").checked : true,
         eco_capture_mode: $("cfg_eco_capture_mode") ? $("cfg_eco_capture_mode").checked : true,
+        auto_check_updates: $("cfg_auto_check_updates") ? $("cfg_auto_check_updates").checked : true,
         private_server_link: $("bgPrivateServerLink") ? $("bgPrivateServerLink").value.trim() : "",
         resource_opt: {
           enabled: $("cfg_res_enabled") ? $("cfg_res_enabled").checked : true,
@@ -909,6 +920,194 @@
     });
   }
 
+  // Auto-update
+  function scheduleUpdatePoll(delayMs) {
+    if (updatePollTimer !== null) {
+      clearTimeout(updatePollTimer);
+      updatePollTimer = null;
+    }
+    updatePollTimer = setTimeout(refreshUpdateStatus, delayMs);
+  }
+
+  function renderUpdateStatus(u) {
+    if (!u || typeof u !== "object") return;
+    latestUpdateStatus = u;
+
+    if ($("appVersionBadge") && u.current_version) {
+      const ver = String(u.current_version);
+      $("appVersionBadge").textContent = ver.startsWith("v") ? ver : `v${ver}`;
+    }
+
+    const state = u.state || "idle";
+    const isBusy = state === "downloading" || state === "applying";
+    const pct = typeof u.progress_pct === "number" && Number.isFinite(u.progress_pct)
+      ? Math.max(0, Math.min(100, u.progress_pct))
+      : 0;
+    const curVer = u.current_version ? `v${u.current_version}` : "hiện tại";
+    const latVer = u.latest_version ? `v${u.latest_version}` : "mới";
+
+    const statusEl = $("updateSettingsStatus");
+    if (statusEl) {
+      if (state === "checking") {
+        statusEl.textContent = "Đang kiểm tra bản cập nhật trên GitHub...";
+      } else if (state === "up_to_date") {
+        statusEl.textContent = `Đang ở phiên bản mới nhất (${curVer})`;
+      } else if (state === "update_available") {
+        statusEl.textContent = u.can_self_update
+          ? `Có bản mới ${latVer} (đang dùng ${curVer})`
+          : `Có bản mới ${latVer} (chỉ tự cập nhật được khi chạy bản .exe)`;
+      } else if (state === "downloading") {
+        statusEl.textContent = `Đang tải bản cập nhật ${latVer}: ${pct.toFixed(0)}%`;
+      } else if (state === "applying") {
+        statusEl.textContent = "Đang cài đặt bản cập nhật và khởi động lại CPMacro...";
+      } else if (state === "error") {
+        statusEl.textContent = `Lỗi cập nhật: ${u.error || "Không rõ nguyên nhân"}`;
+      } else {
+        statusEl.textContent = "Chưa kiểm tra cập nhật";
+      }
+    }
+
+    const btnCheck = $("btnCheckUpdate");
+    if (btnCheck) {
+      btnCheck.disabled = state === "checking" || isBusy;
+    }
+
+    const btnApply = $("btnApplyUpdate");
+    if (btnApply) {
+      const showApply = !!u.has_update || isBusy;
+      btnApply.classList.toggle("hidden", !showApply);
+      btnApply.disabled = !u.can_self_update || isBusy;
+      btnApply.title = u.can_self_update ? "" : "Chỉ hỗ trợ tự cập nhật khi chạy từ file CPMacro.exe";
+      if (state === "downloading") btnApply.textContent = "Đang tải...";
+      else if (state === "applying") btnApply.textContent = "Đang cập nhật...";
+      else btnApply.textContent = "Cập nhật ngay";
+    }
+
+    const banner = $("updateBanner");
+    if (banner) {
+      const isDismissed = !!(u.latest_version && dismissedUpdateVersion === u.latest_version);
+      const shouldShowBanner =
+        isBusy ||
+        (!isDismissed && !!u.has_update && (state === "update_available" || state === "error"));
+      banner.classList.toggle("hidden", !shouldShowBanner);
+
+      const bannerText = $("updateBannerText");
+      if (bannerText) {
+        if (state === "downloading") {
+          bannerText.textContent = `Đang tải CPMacro ${latVer} (${pct.toFixed(0)}%)...`;
+        } else if (state === "applying") {
+          bannerText.textContent = "Đang áp dụng bản cập nhật — ứng dụng sẽ tự khởi động lại...";
+        } else if (state === "error") {
+          bannerText.textContent = `Cập nhật ${latVer} thất bại: ${u.error || "Không rõ nguyên nhân"}`;
+        } else if (u.has_update) {
+          bannerText.textContent = u.can_self_update
+            ? `Đã có phiên bản mới CPMacro ${latVer} (hiện tại ${curVer}).`
+            : `Đã có phiên bản mới CPMacro ${latVer} (chạy từ source không hỗ trợ tự cập nhật .exe).`;
+        }
+      }
+
+      const progressWrap = $("updateProgressWrap");
+      const progressBar = $("updateProgressBar");
+      if (progressWrap) {
+        progressWrap.classList.toggle("hidden", state !== "downloading");
+      }
+      if (progressBar) {
+        progressBar.style.width = `${pct}%`;
+      }
+
+      const btnBannerApply = $("btnBannerApplyUpdate");
+      if (btnBannerApply) {
+        btnBannerApply.disabled = !u.can_self_update || isBusy;
+        btnBannerApply.title = u.can_self_update ? "" : "Chỉ hỗ trợ tự cập nhật khi chạy từ file CPMacro.exe";
+        if (state === "downloading") btnBannerApply.textContent = "Đang tải...";
+        else if (state === "applying") btnBannerApply.textContent = "Đang cập nhật...";
+        else btnBannerApply.textContent = "Cập nhật ngay";
+      }
+
+      const linkRelease = $("linkBannerRelease");
+      if (linkRelease) {
+        if (typeof u.release_url === "string" && /^https:\/\//i.test(u.release_url)) {
+          linkRelease.href = u.release_url;
+          linkRelease.classList.remove("hidden");
+        } else {
+          linkRelease.href = "#";
+          linkRelease.classList.add("hidden");
+        }
+      }
+
+      const btnDismiss = $("btnBannerDismiss");
+      if (btnDismiss) {
+        btnDismiss.classList.toggle("hidden", isBusy);
+      }
+    }
+
+    if (isBusy) {
+      scheduleUpdatePoll(500);
+    }
+  }
+
+  async function refreshUpdateStatus() {
+    try {
+      const u = await api("/api/update/status");
+      renderUpdateStatus(u);
+    } catch (_) {
+      // Ignore transient poll error
+    }
+  }
+
+  async function triggerCheckUpdate() {
+    dismissedUpdateVersion = null;
+    if ($("btnCheckUpdate")) $("btnCheckUpdate").disabled = true;
+    if ($("updateSettingsStatus")) {
+      $("updateSettingsStatus").textContent = "Đang kiểm tra bản cập nhật trên GitHub...";
+    }
+    try {
+      const u = await api("/api/update/check", "POST", {});
+      renderUpdateStatus(u);
+    } catch (err) {
+      if ($("updateSettingsStatus")) {
+        $("updateSettingsStatus").textContent = `Lỗi kiểm tra cập nhật: ${err.message}`;
+      }
+      if ($("btnCheckUpdate")) $("btnCheckUpdate").disabled = false;
+    }
+  }
+
+  async function triggerApplyUpdate() {
+    try {
+      const res = await api("/api/update/apply", "POST", {});
+      if (res && res.status) {
+        renderUpdateStatus(res.status);
+      }
+      if (res && res.ok === false) {
+        const msg = res.error || res.message || "Không thể bắt đầu cập nhật";
+        if ($("updateSettingsStatus")) $("updateSettingsStatus").textContent = `Lỗi cập nhật: ${msg}`;
+        if ($("updateBannerText")) $("updateBannerText").textContent = `Lỗi cập nhật: ${msg}`;
+      }
+    } catch (err) {
+      const msg = `Lỗi cập nhật: ${err.message}`;
+      if ($("updateSettingsStatus")) $("updateSettingsStatus").textContent = msg;
+      if ($("updateBannerText")) $("updateBannerText").textContent = msg;
+    }
+  }
+
+  if ($("btnCheckUpdate")) {
+    $("btnCheckUpdate").addEventListener("click", triggerCheckUpdate);
+  }
+  if ($("btnApplyUpdate")) {
+    $("btnApplyUpdate").addEventListener("click", triggerApplyUpdate);
+  }
+  if ($("btnBannerApplyUpdate")) {
+    $("btnBannerApplyUpdate").addEventListener("click", triggerApplyUpdate);
+  }
+  if ($("btnBannerDismiss")) {
+    $("btnBannerDismiss").addEventListener("click", () => {
+      if (latestUpdateStatus && latestUpdateStatus.latest_version) {
+        dismissedUpdateVersion = latestUpdateStatus.latest_version;
+      }
+      if ($("updateBanner")) $("updateBanner").classList.add("hidden");
+    });
+  }
+
   // Boot + adaptive polling
   let pollTimer = null;
   let pollInFlight = false;
@@ -941,4 +1140,5 @@
   refreshWindows();
   loadConfig();
   runPollCycle();
+  setTimeout(refreshUpdateStatus, 2500);
 })();

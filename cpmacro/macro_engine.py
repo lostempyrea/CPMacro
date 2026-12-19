@@ -96,6 +96,7 @@ class MacroEngine:
         self._walk_count = 0
         self._started_ts: float | None = None
         self._last_purge_ts: float = self._clock()
+        self._last_storage_full_check_ts: float = self._clock()
         self._last_anti_afk_ts: float = self._clock()
         self._last_disconnect_check_ts: float = 0.0
         self._cauldron_verified_on_start = False
@@ -139,9 +140,7 @@ class MacroEngine:
             capture_checked_fn=lambda h: self._capture_checked(h),
             sleep_ms_fn=lambda ms: self._sleep_ms(ms),
             is_active_fn=lambda: self._is_active(),
-            check_popup_fn=lambda f, c: self._check_equip_skip_popup_and_enter(
-                f, c, MacroState.CAULDRON_SPAM
-            ),
+            check_popup_fn=lambda _f, _c: False,
             reopen_cauldron_fn=lambda h, c: self._reopen_cauldron(h, c),
             verify_or_rewalk_fn=lambda h, c: self._verify_or_rewalk_cauldron(h, c),
             on_craft_triggered_fn=self._on_potion_craft_triggered,
@@ -227,6 +226,7 @@ class MacroEngine:
                     if was_stopped:
                         self._started_ts = now
                         self._last_purge_ts = now
+                        self._last_storage_full_check_ts = now
                         self._last_anti_afk_ts = now
                         self._pending_purge = False
                         self._walk_retries_used = 0
@@ -253,6 +253,7 @@ class MacroEngine:
             if was_stopped:
                 self._started_ts = now
                 self._last_purge_ts = now
+                self._last_storage_full_check_ts = now
                 self._last_anti_afk_ts = now
                 self._pending_purge = False
                 self._cauldron_verified_on_start = False
@@ -311,6 +312,7 @@ class MacroEngine:
             if was_stopped:
                 self._started_ts = now
                 self._last_purge_ts = now
+                self._last_storage_full_check_ts = now
                 self._last_anti_afk_ts = now
                 self._pending_purge = False
                 self._walk_retries_used = 0
@@ -434,7 +436,7 @@ class MacroEngine:
             cfg = self._config_manager.get()
             now = self._clock()
             uptime = (now - self._started_ts) if self._started_ts is not None else 0.0
-            purge_interval_sec = float(cfg.get("purge_interval_minutes", 5.0)) * 60.0
+            purge_interval_sec = float(cfg.get("purge_interval_minutes", 3.0)) * 60.0
             next_purge = max(0.0, purge_interval_sec - (now - self._last_purge_ts))
             return {
                 "state": self._state,
@@ -1654,17 +1656,6 @@ class MacroEngine:
             self._sleep_ms(200)
             return
 
-        if self._check_equip_skip_popup_and_enter(frame, cfg, MacroState.CAULDRON_SPAM):
-            return
-        if (
-            hasattr(self._vision, "detect_storage_full_warning")
-            and self._vision.detect_storage_full_warning(frame, cfg)
-        ):
-            with self._lock:
-                self._emergency_return_state = MacroState.CAULDRON_SPAM
-            self._set_state(MacroState.EMERGENCY_FULL_HANDLER)
-            return
-
         now = self._clock()
         afk = cfg.get("afk_automation", {})
 
@@ -1678,6 +1669,16 @@ class MacroEngine:
             else:
                 self._freeze_elapsed_sec = max(0.0, now - self._last_frame_change_ts)
                 if self._freeze_elapsed_sec >= freeze_sec:
+                    if self._check_equip_skip_popup_and_enter(frame, cfg, MacroState.CAULDRON_SPAM):
+                        return
+                    if (
+                        hasattr(self._vision, "detect_storage_full_warning")
+                        and self._vision.detect_storage_full_warning(frame, cfg)
+                    ):
+                        with self._lock:
+                            self._emergency_return_state = MacroState.CAULDRON_SPAM
+                        self._set_state(MacroState.EMERGENCY_FULL_HANDLER)
+                        return
                     self._discord.send_status(
                         "CPMacro Watchdog Treo Khung Hình",
                         f"Khung hình Roblox đứng yên {int(self._freeze_elapsed_sec)}s (>= {int(freeze_sec)}s). Đang tự kết nối lại...",
@@ -1749,17 +1750,33 @@ class MacroEngine:
                     self._reopen_cauldron(hwnd, cfg)
                     return
 
-        purge_interval_sec = float(cfg.get("purge_interval_minutes", 5.0)) * 60.0
+        purge_interval_sec = float(cfg.get("purge_interval_minutes", 3.0)) * 60.0
+        enable_purge = bool(cfg.get("enable_scheduled_purge", True))
         with self._lock:
             pending = self._pending_purge
-            due_purge = bool(cfg.get("enable_scheduled_purge", True)) and (
-                (now - self._last_purge_ts) >= purge_interval_sec
-            )
+            due_purge = enable_purge and ((now - self._last_purge_ts) >= purge_interval_sec)
         if pending or due_purge:
             with self._lock:
                 self._pending_purge = False
             self._set_state(MacroState.SCHEDULED_PURGE)
             return
+
+        if not enable_purge:
+            with self._lock:
+                due_storage_check = (now - self._last_storage_full_check_ts) >= purge_interval_sec
+                if due_storage_check:
+                    self._last_storage_full_check_ts = now
+            if due_storage_check:
+                if self._check_equip_skip_popup_and_enter(frame, cfg, MacroState.CAULDRON_SPAM):
+                    return
+                if (
+                    hasattr(self._vision, "detect_storage_full_warning")
+                    and self._vision.detect_storage_full_warning(frame, cfg)
+                ):
+                    with self._lock:
+                        self._emergency_return_state = MacroState.CAULDRON_SPAM
+                    self._set_state(MacroState.EMERGENCY_FULL_HANDLER)
+                    return
 
         anti_afk_sec = float(cfg.get("anti_afk_interval_sec", 55.0))
         with self._lock:
@@ -2331,7 +2348,9 @@ class MacroEngine:
                 and not self._vision.detect_cauldron_ui_open(frame2, cfg)
             ):
                 with self._lock:
-                    self._last_purge_ts = self._clock()
+                    now = self._clock()
+                    self._last_purge_ts = now
+                    self._last_storage_full_check_ts = now
                 self._set_state(MacroState.WALK_TO_CAULDRON)
                 return False
         return self._is_active()
@@ -2346,6 +2365,14 @@ class MacroEngine:
             return
         if self._check_equip_skip_popup_and_enter(frame, cfg, MacroState.CAULDRON_SPAM):
             return
+        if (
+            hasattr(self._vision, "detect_storage_full_warning")
+            and self._vision.detect_storage_full_warning(frame, cfg)
+        ):
+            with self._lock:
+                self._emergency_return_state = MacroState.CAULDRON_SPAM
+            self._set_state(MacroState.EMERGENCY_FULL_HANDLER)
+            return
 
         self._purge_excess_rage_in_storage(hwnd, cfg)
         if not self._is_active():
@@ -2355,7 +2382,9 @@ class MacroEngine:
         if not self._verify_or_rewalk_cauldron(hwnd, cfg):
             return
         with self._lock:
-            self._last_purge_ts = self._clock()
+            now = self._clock()
+            self._last_purge_ts = now
+            self._last_storage_full_check_ts = now
         if self._is_active():
             self._set_state(MacroState.CAULDRON_SPAM)
 
@@ -2467,7 +2496,9 @@ class MacroEngine:
             self._emergency_return_state = None
         if return_state == MacroState.WALK_TO_CAULDRON:
             with self._lock:
-                self._last_purge_ts = self._clock()
+                now = self._clock()
+                self._last_purge_ts = now
+                self._last_storage_full_check_ts = now
             if self._is_active():
                 self._set_state(MacroState.WALK_TO_CAULDRON)
             return
@@ -2476,6 +2507,8 @@ class MacroEngine:
         if not self._verify_or_rewalk_cauldron(hwnd, cfg):
             return
         with self._lock:
-            self._last_purge_ts = self._clock()
+            now = self._clock()
+            self._last_purge_ts = now
+            self._last_storage_full_check_ts = now
         if self._is_active():
             self._set_state(MacroState.CAULDRON_SPAM)

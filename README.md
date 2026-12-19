@@ -43,7 +43,7 @@ Trong thẻ **Điều khiển** ở khung **Phiên chạy ngầm**:
    - **`Background Only`** *(mặc định khi chạy ngầm)*: Hoạt động hoàn toàn trong Windows Child Session tách biệt, không chiếm chuột/bàn phím trên màn hình chính.
    - **`Win32 Background`**: Gửi thao tác nền trực tiếp tới cửa sổ Roblox mà không cần chiếm tiêu điểm chuột.
    - **`Smart Idle-Safe` / `Turbo Direct`**: Thao tác trực tiếp trên màn hình (chờ bạn rảnh tay với `Smart Idle-Safe`, hoặc tốc độ cao với `Turbo Direct`).
-5. **Tự dọn túi Rage & Diaboli**: Định kỳ (mặc định mỗi `5` phút), macro tự động mở kho Aura để dọn bớt **Rage** (giữ lại số lượng bạn cấu hình, mặc định `5`) và **Diaboli** (mặc định giữ `3`), tự động bỏ qua nếu Aura đang bị khóa (*locked*). Khi túi đầy xuất hiện bảng `Equip / Skip`, macro chỉ tự bấm **Skip** nếu xác nhận chắc chắn là `Rage` hoặc `Diaboli`.
+5. **Tự dọn túi Rage & Diaboli**: Định kỳ (mặc định mỗi `3` phút, có thể chỉnh trong tab *Cài đặt*), macro tự động mở kho Aura để dọn bớt **Rage** (giữ lại số lượng bạn cấu hình, mặc định `5`) và **Diaboli** (mặc định giữ `3`), tự động bỏ qua nếu Aura đang bị khóa (*locked*). Khi túi đầy xuất hiện bảng `Equip / Skip`, macro chỉ tự bấm **Skip** nếu xác nhận chắc chắn là `Rage` hoặc `Diaboli`.
 
 ---
 
@@ -63,3 +63,10 @@ Mở tab **Hiệu chỉnh** nếu cần chỉnh lại vị trí click hoặc c�
 - **Bật *Keep Rage / Diaboli* trong Aura Filter**: Hãy đảm bảo Aura Filter trong game luôn giữ `Rage` và `Diaboli` để tránh bị tự xóa nhầm khi roll, hoặc bấm nút **Keep Rage / Diaboli** trên bảng điều khiển để macro tự cấu hình hộ.
 - **Khi gặp `[Storage Full]`**: Nếu túi Aura đầy khi đang chế tạo, macro sẽ tự đóng bảng cảnh báo và chuyển sang chế độ dọn túi khẩn cấp (`EMERGENCY_FULL_HANDLER`), dọn bớt `Rage`/`Diaboli` rồi tự quay lại chế độ chế tạo. Nếu gặp Aura hiếm hoặc chưa nhận diện được, macro dừng ngay tại `RARE_AURA_PAUSED` để bảo vệ Aura cho bạn.
 - **Thông báo Discord Webhook (tùy chọn)**: Trong tab **Cài đặt → Cài đặt nâng cao**, bạn có thể dán **Discord Webhook URL** để nhận báo cáo tiến độ craft định kỳ và cảnh báo `@everyone` kèm ảnh chụp màn hình ngay lập tức nếu macro dừng vì phát hiện Aura hiếm.
+
+---
+
+## Cập nhật tự động (Auto-Update)
+
+- Khi mở **CPMacro**, ứng dụng tự động kiểm tra phiên bản mới trên **GitHub Releases** (có thể bật/tắt trong tab **Cài đặt → Cập nhật ứng dụng**).
+- Khi có bản phát hành mới, thông báo sẽ hiện ngay trên tab **Điều khiển** (hoặc trong mục **Cập nhật ứng dụng** ở tab **Cài đặt**). Nếu bạn đang chạy bản **`CPMacro.exe`**, chỉ cần bấm **Cập nhật ngay** để ứng dụng tự tải bản mới, thay thế và khởi động lại.

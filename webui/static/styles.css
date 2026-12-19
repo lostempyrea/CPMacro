@@ -80,7 +80,29 @@ textarea {
 .brand {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 2px;
+}
+
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-tag);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-secondary);
+  background-color: var(--raised);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
 
 .brand h1 {
@@ -479,8 +501,14 @@ textarea.input.code-textarea {
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
   transition: color 140ms var(--ease), background-color 140ms var(--ease), border-color 140ms var(--ease), opacity 140ms var(--ease), transform 140ms var(--ease);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .btn:active {
@@ -920,6 +948,66 @@ textarea.input.code-textarea {
   border: 1px solid rgba(76, 195, 138, 0.28);
   color: #9ae2be;
   font-size: 13px;
+}
+
+/* Auto-update banner & settings */
+.update-banner {
+  background-color: var(--surface);
+  border: 1px solid rgba(229, 160, 60, 0.28);
+  border-radius: var(--radius-card);
+  padding: 12px 16px;
+}
+
+.update-banner-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.update-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.update-banner-text {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.update-progress {
+  width: 100%;
+  height: 6px;
+  background-color: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.update-progress-bar {
+  height: 100%;
+  width: 0%;
+  background-color: var(--positive);
+  transition: width 180ms var(--ease);
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.update-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .hidden {

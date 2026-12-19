@@ -10,7 +10,10 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <h1>CPMacro</h1>
+        <div class="brand-title-row">
+          <h1>CPMacro</h1>
+          <span id="appVersionBadge" class="version-pill">v1.1.0</span>
+        </div>
         <p class="subtitle">Chế Rage Potion tự động</p>
       </div>
 
@@ -31,6 +34,21 @@
       <!-- TAB 1: ĐIỀU KHIỂN -->
       <section id="tab-dashboard" class="tab-panel active">
         <div id="errorBanner" class="alert hidden"></div>
+        <div id="updateBanner" class="update-banner hidden">
+          <div class="update-banner-main">
+            <div class="update-banner-copy">
+              <span id="updateBannerText" class="update-banner-text"></span>
+              <div id="updateProgressWrap" class="update-progress hidden">
+                <div id="updateProgressBar" class="update-progress-bar" style="width: 0%"></div>
+              </div>
+            </div>
+            <div class="update-actions">
+              <button id="btnBannerApplyUpdate" type="button" class="btn btn-primary btn-sm">Cập nhật ngay</button>
+              <a id="linkBannerRelease" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener">Xem Release</a>
+              <button id="btnBannerDismiss" type="button" class="btn btn-secondary btn-sm">Đóng</button>
+            </div>
+          </div>
+        </div>
 
         <div class="command-grid">
           <!-- Left card: Phiên chạy ngầm -->
@@ -223,8 +241,8 @@
             </div>
             <div class="form-grid">
               <div class="field">
-                <label for="cfg_purge_interval_minutes">Chu kỳ dọn Rage (phút: 0.5 – 60)</label>
-                <input id="cfg_purge_interval_minutes" type="number" step="0.5" min="0.5" max="60" class="input" value="5" />
+                <label for="cfg_purge_interval_minutes">Chu kỳ kiểm tra đầy túi &amp; dọn Rage (phút: 0.5 – 60)</label>
+                <input id="cfg_purge_interval_minutes" type="number" step="0.5" min="0.5" max="60" class="input" value="3" />
               </div>
               <div class="field">
                 <label for="cfg_keep_rage_count">Số Rage giữ lại (1 – 12)</label>
@@ -289,6 +307,21 @@
               <div class="field">
                 <label for="cfg_res_ram_trim_sec">Chu kỳ dọn RAM tự động (giây, 0 = tắt)</label>
                 <input id="cfg_res_ram_trim_sec" type="number" min="0" max="3600" class="input" value="60" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Group 4: Cập nhật ứng dụng -->
+          <div class="settings-group">
+            <h3 class="settings-section-title">Cập nhật ứng dụng</h3>
+            <div class="checkbox-row">
+              <label><input id="cfg_auto_check_updates" type="checkbox" checked /> Tự kiểm tra bản mới trên GitHub khi mở CPMacro</label>
+            </div>
+            <div class="update-settings-row">
+              <span id="updateSettingsStatus" class="quiet-status">Chưa kiểm tra cập nhật</span>
+              <div class="btn-group">
+                <button id="btnCheckUpdate" type="button" class="btn btn-secondary btn-sm">Kiểm tra cập nhật</button>
+                <button id="btnApplyUpdate" type="button" class="btn btn-primary btn-sm hidden">Cập nhật ngay</button>
               </div>
             </div>
           </div>
