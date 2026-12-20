@@ -87,6 +87,7 @@ def build_windows_updater_script(pid: int, new_exe: Path, target_exe: Path) -> s
     """Build a Windows .cmd script that waits for pid, replaces target_exe, relaunches, and self-deletes."""
     new_exe_str = _validate_cmd_path(new_exe, "new_exe")
     target_exe_str = _validate_cmd_path(target_exe, "target_exe")
+    target_name = _validate_cmd_path(Path(target_exe.name), "target_exe.name")
     return (
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
@@ -94,12 +95,13 @@ def build_windows_updater_script(pid: int, new_exe: Path, target_exe: Path) -> s
         f'set "PID={int(pid)}"\r\n'
         f'set "NEW_EXE={new_exe_str}"\r\n'
         f'set "TARGET_EXE={target_exe_str}"\r\n'
+        f'set "TARGET_NAME={target_name}"\r\n'
         "set /a TRIES=0\r\n"
         ":wait_pid\r\n"
         'tasklist /FI "PID eq %PID%" 2>nul | find /I "%PID%" >nul\r\n'
         "if errorlevel 1 goto replace_exe\r\n"
         "set /a TRIES+=1\r\n"
-        "if %TRIES% GEQ 20 goto replace_exe\r\n"
+        "if %TRIES% GEQ 10 goto replace_exe\r\n"
         "ping -n 2 127.0.0.1 >nul\r\n"
         "goto wait_pid\r\n"
         ":replace_exe\r\n"
@@ -108,7 +110,8 @@ def build_windows_updater_script(pid: int, new_exe: Path, target_exe: Path) -> s
         'move /y "%NEW_EXE%" "%TARGET_EXE%" >nul 2>&1\r\n'
         "if not errorlevel 1 goto launch_app\r\n"
         "set /a MOVES+=1\r\n"
-        "if %MOVES% GEQ 10 goto cleanup\r\n"
+        'if %MOVES% GEQ 2 taskkill /F /IM "%TARGET_NAME%" >nul 2>&1\r\n'
+        "if %MOVES% GEQ 15 goto cleanup\r\n"
         "ping -n 2 127.0.0.1 >nul\r\n"
         "goto move_loop\r\n"
         ":launch_app\r\n"
@@ -120,14 +123,19 @@ def build_windows_updater_script(pid: int, new_exe: Path, target_exe: Path) -> s
 
 def _default_spawn(cmd: list[str]) -> Any:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
-        subprocess, "DETACHED_PROCESS", 0x00000008
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
     )
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = 0  # SW_HIDE
     return subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=creationflags,
+        startupinfo=startupinfo,
+        close_fds=True,
     )
 
 
@@ -385,6 +393,9 @@ class AutoUpdater:
             with self._lock:
                 self._status["state"] = "applying"
                 self._status["progress_pct"] = 100
+
+            if self._exit_fn is _default_exit:
+                time.sleep(0.25)
 
             pid = os.getpid()
             script_path = Path(tempfile.gettempdir()) / f"cpmacro_update_{pid}.cmd"
