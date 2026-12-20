@@ -184,26 +184,30 @@ class PotionCrafter:
                     self._vision.inspect_cauldron_ingredient_row(craft_frame, ing.row_y, cfg) == "full"
                     for ing in self.recipe.ingredients
                 )
+                ready_to_craft = all_full
             else:
-                all_full = True
+                ready_to_craft = bool(self._vision.is_craft_button_active(craft_frame, cfg))
 
-            craft_active = bool(self._vision.is_craft_button_active(craft_frame, cfg))
-            if all_full and craft_active:
+            if ready_to_craft:
                 self._click_coord(hwnd, "craft_btn", cfg)
                 self._last_craft_ts = self._clock()
                 self._consecutive_inactive_crafts = 0
                 if has_ing_det:
-                    if not self._sleep_ms(max(click_delay, 300)):
-                        return
-                    confirm_frame, conf_status = self._capture_checked(hwnd)
-                    if conf_status == "OK" and confirm_frame is not None:
-                        consumed = any(
-                            self._vision.inspect_cauldron_ingredient_row(confirm_frame, ing.row_y, cfg)
-                            != "full"
-                            for ing in self.recipe.ingredients
-                        ) or (not bool(self._vision.is_craft_button_active(confirm_frame, cfg)))
-                        if consumed:
-                            self._on_craft_triggered(True, cfg)
+                    consumed = False
+                    for wait_ms in (350, 250):
+                        if not self._sleep_ms(max(click_delay, wait_ms)):
+                            return
+                        confirm_frame, conf_status = self._capture_checked(hwnd)
+                        if conf_status == "OK" and confirm_frame is not None:
+                            if any(
+                                self._vision.inspect_cauldron_ingredient_row(confirm_frame, ing.row_y, cfg)
+                                != "full"
+                                for ing in self.recipe.ingredients
+                            ):
+                                consumed = True
+                                break
+                    if consumed:
+                        self._on_craft_triggered(True, cfg)
                 else:
                     self._on_craft_triggered(True, cfg)
             else:
