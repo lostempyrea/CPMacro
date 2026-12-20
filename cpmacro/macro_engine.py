@@ -2423,9 +2423,106 @@ class MacroEngine:
                 return False
         return self._is_active()
 
+    def _handle_post_purge_full_popup(self, hwnd: int, cfg: dict[str, Any]) -> bool:
+        """Handle any Equip/Delete popup or [Storage Full] warning left after scheduled purge."""
+        click_delay = float(cfg.get("click_delay_ms", 65))
+        _w = (lambda min_ms: max(click_delay, min_ms)) if click_delay > 0 else (lambda _min_ms: 2.0)
+
+        if not self._sleep_ms(_w(250)):
+            return False
+
+        post_frame, post_status = self._capture_checked(hwnd)
+        if post_status != "OK" or post_frame is None:
+            return self._is_active()
+
+        has_sf = hasattr(self._vision, "detect_storage_full_warning") and bool(
+            self._vision.detect_storage_full_warning(post_frame, cfg)
+        )
+        has_popup = hasattr(self._vision, "detect_equip_skip_popup") and bool(
+            self._vision.detect_equip_skip_popup(post_frame, cfg)
+        )
+        if not (has_sf or has_popup):
+            return True
+
+        def _click_cancel() -> None:
+            if cfg.get("coords", {}).get("storage_full_cancel_btn") is not None:
+                self._click_coord(hwnd, "storage_full_cancel_btn", cfg)
+            else:
+                self._click_norm_pair(hwnd, 0.5518, 0.7676, cfg)
+
+        def _pause_still_full(check_frame: np.ndarray) -> None:
+            msg = (
+                "Túi đã đầy aura mới/đã khóa sau scheduled purge — "
+                "bấm Equip hiện cảnh báo xóa aura đang mặc. Đã bấm Cancel để bảo vệ và tạm dừng!"
+            )
+            _click_cancel()
+            self._sleep_ms(_w(300))
+            self._discord.send_rare_aura_emergency(check_frame, msg)
+            self._set_state(MacroState.RARE_AURA_PAUSED, msg)
+
+        if has_sf:
+            _click_cancel()
+            if not self._sleep_ms(_w(350)):
+                return False
+
+        self._click_coord(hwnd, "popup_equip_btn", cfg)
+        if not self._sleep_ms(_w(450)):
+            return False
+
+        eq_frame, eq_status = self._capture_checked(hwnd)
+        if eq_status != "OK" or eq_frame is None:
+            return self._is_active()
+
+        if (
+            hasattr(self._vision, "detect_storage_full_warning")
+            and self._vision.detect_storage_full_warning(eq_frame, cfg)
+        ):
+            _pause_still_full(eq_frame)
+            return False
+
+        if (
+            hasattr(self._vision, "detect_equip_skip_popup")
+            and self._vision.detect_equip_skip_popup(eq_frame, cfg)
+        ):
+            self._click_coord(hwnd, "popup_equip_btn", cfg)
+            if not self._sleep_ms(_w(450)):
+                return False
+            eq_frame2, eq_status2 = self._capture_checked(hwnd)
+            if eq_status2 == "OK" and eq_frame2 is not None:
+                if (
+                    hasattr(self._vision, "detect_storage_full_warning")
+                    and self._vision.detect_storage_full_warning(eq_frame2, cfg)
+                ):
+                    _pause_still_full(eq_frame2)
+                    return False
+                if self._vision.detect_equip_skip_popup(eq_frame2, cfg):
+                    msg = (
+                        "Đã dọn chỗ trống nhưng popup Equip/Delete vẫn còn sau khi bấm Equip. "
+                        "Đã tạm dừng an toàn!"
+                    )
+                    self._discord.send_rare_aura_emergency(eq_frame2, msg)
+                    self._set_state(MacroState.RARE_AURA_PAUSED, msg)
+                    return False
+                eq_frame = eq_frame2
+
+        if (
+            hasattr(self._vision, "is_auto_roll_enabled")
+            and self._vision.is_auto_roll_enabled(eq_frame, cfg) is False
+        ):
+            self._click_coord(hwnd, "auto_roll_btn", cfg)
+            if not self._sleep_ms(_w(180)):
+                return False
+
+        return self._is_active()
+
     def _step_scheduled_purge(self, hwnd: int, cfg: dict[str, Any]) -> None:
         self._close_cauldron_all(hwnd, cfg)
         if not self._is_active():
+            return
+
+        click_delay = float(cfg.get("click_delay_ms", 65))
+        _w = (lambda min_ms: max(click_delay, min_ms)) if click_delay > 0 else (lambda _min_ms: 2.0)
+        if not self._sleep_ms(_w(300)):
             return
 
         frame, status = self._capture_checked(hwnd)
@@ -2444,6 +2541,9 @@ class MacroEngine:
 
         self._purge_excess_rage_in_storage(hwnd, cfg)
         if not self._is_active():
+            return
+
+        if not self._handle_post_purge_full_popup(hwnd, cfg):
             return
 
         self._reopen_cauldron(hwnd, cfg)
