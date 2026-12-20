@@ -52,6 +52,7 @@
   let dismissedUpdateVersion = null;
   let latestUpdateStatus = null;
   let updatePollTimer = null;
+  let restartWatchActive = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -931,6 +932,32 @@
     updatePollTimer = setTimeout(refreshUpdateStatus, delayMs);
   }
 
+  function waitForRestartAndReload(previousVersion) {
+    if (restartWatchActive) return;
+    restartWatchActive = true;
+    const startedAt = Date.now();
+    const maxWaitMs = 45000;
+    let sawDisconnect = false;
+
+    const poll = async () => {
+      if (Date.now() - startedAt > maxWaitMs) {
+        restartWatchActive = false;
+        return;
+      }
+      try {
+        const s = await api("/api/status");
+        if (sawDisconnect || (s && s.version && previousVersion && s.version !== previousVersion)) {
+          window.location.reload();
+          return;
+        }
+      } catch (_) {
+        sawDisconnect = true;
+      }
+      setTimeout(poll, 1500);
+    };
+    setTimeout(poll, 1500);
+  }
+
   function renderUpdateStatus(u) {
     if (!u || typeof u !== "object") return;
     latestUpdateStatus = u;
@@ -961,7 +988,7 @@
       } else if (state === "downloading") {
         statusEl.textContent = `Đang tải bản cập nhật ${latVer}: ${pct.toFixed(0)}%`;
       } else if (state === "applying") {
-        statusEl.textContent = "Đang cài đặt bản cập nhật và khởi động lại CPMacro...";
+        statusEl.textContent = "Đang cài đặt bản mới & khởi động lại CPMacro...";
       } else if (state === "error") {
         statusEl.textContent = `Lỗi cập nhật: ${u.error || "Không rõ nguyên nhân"}`;
       } else {
@@ -998,7 +1025,7 @@
         if (state === "downloading") {
           bannerText.textContent = `Đang tải CPMacro ${latVer} (${pct.toFixed(0)}%)...`;
         } else if (state === "applying") {
-          bannerText.textContent = "Đang áp dụng bản cập nhật — ứng dụng sẽ tự khởi động lại...";
+          bannerText.textContent = "Đang cài đặt bản mới & khởi động lại CPMacro...";
         } else if (state === "error") {
           bannerText.textContent = `Cập nhật ${latVer} thất bại: ${u.error || "Không rõ nguyên nhân"}`;
         } else if (u.has_update) {
@@ -1043,7 +1070,9 @@
       }
     }
 
-    if (isBusy) {
+    if (state === "applying") {
+      waitForRestartAndReload(u.current_version || "");
+    } else if (state === "downloading") {
       scheduleUpdatePoll(500);
     }
   }

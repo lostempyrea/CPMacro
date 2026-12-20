@@ -150,7 +150,18 @@ class _AppContext:
         self.bg_ipc_dir = bg_ipc_dir
         self.bg_auth_path = bg_auth_path
         self.optimizer = ResourceOptimizer()
-        self.updater = updater if updater is not None else AutoUpdater(on_before_exit=engine.shutdown)
+
+        def _before_update_exit() -> None:
+            try:
+                worker_active, _ = read_worker_status(ipc_dir=self.bg_ipc_dir)
+                if worker_active:
+                    send_worker_command("shutdown_worker", wait_timeout_sec=1.5, ipc_dir=self.bg_ipc_dir)
+                    time.sleep(0.3)
+            except Exception:
+                pass
+            engine.shutdown()
+
+        self.updater = updater if updater is not None else AutoUpdater(on_before_exit=_before_update_exit)
 
 
 def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
