@@ -636,7 +636,7 @@ def is_craft_button_active(
     config: dict[str, Any],
 ) -> bool:
     """Return True if the Cauldron Craft button appears active green."""
-    if frame_bgr is None or frame_bgr.size == 0:
+    if frame_bgr is None or frame_bgr.size == 0 or frame_bgr.ndim != 3 or frame_bgr.shape[2] < 3:
         return False
 
     rois = config.get("rois", {})
@@ -645,14 +645,29 @@ def is_craft_button_active(
     if crop.size == 0:
         return False
 
-    if float(np.mean(crop[:, :, 1])) < 95.0:
-        return False
+    crop_bgr = crop[:, :, :3] if crop.shape[2] > 3 else crop
 
-    colors = config.get("colors", {})
-    green_spec = colors.get("craft_active_green", {"bgr": [100, 195, 45], "tol": [65, 65, 65]})
-    bgr_ratio = _bgr_color_ratio(crop, green_spec["bgr"], green_spec["tol"])
-    hsv_ratio = _high_sat_green_ratio(crop)
-    return max(bgr_ratio, hsv_ratio) >= 0.25
+    # Branch 1: legacy solid green fill
+    if float(np.mean(crop_bgr[:, :, 1])) >= 95.0:
+        colors = config.get("colors", {})
+        green_spec = colors.get("craft_active_green", {"bgr": [100, 195, 45], "tol": [65, 65, 65]})
+        bgr_ratio = _bgr_color_ratio(crop_bgr, green_spec["bgr"], green_spec["tol"])
+        hsv_ratio = _high_sat_green_ratio(crop_bgr)
+        if max(bgr_ratio, hsv_ratio) >= 0.25:
+            return True
+
+    # Branch 2: Eon 1 dark translucent box + thin green border (reject blue border)
+    px = float(crop_bgr.shape[0] * crop_bgr.shape[1])
+    cb = crop_bgr[:, :, 0].astype(np.int16)
+    cg = crop_bgr[:, :, 1].astype(np.int16)
+    cr = crop_bgr[:, :, 2].astype(np.int16)
+    dark_ratio = float(np.count_nonzero(np.max(crop_bgr, axis=2) <= 50)) / px
+    green_border = float(np.count_nonzero((cg >= 100) & ((cg - cr) >= 25) & ((cg - cb) >= 25))) / px
+    blue_border = float(np.count_nonzero((cb >= 100) & ((cb - cr) >= 20) & ((cb - cg) >= 10))) / px
+    if dark_ratio >= 0.35 and green_border >= 0.035 and blue_border < 0.03:
+        return True
+
+    return False
 
 
 _MMACRO_PLAY_BOXES: tuple[tuple[float, float, float, float], ...] = (
