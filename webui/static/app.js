@@ -117,7 +117,7 @@
     return typeof val === "number" && Number.isFinite(val) ? `${val.toFixed(1)} MB` : "--";
   }
 
-  function renderResources(resources) {
+  function renderResources(resources, state) {
     const res = resources && typeof resources === "object" ? resources : {};
     if ($("resRobloxCpu")) $("resRobloxCpu").textContent = formatPct(res.roblox_cpu_pct);
     if ($("resRobloxRam")) $("resRobloxRam").textContent = formatMb(res.roblox_ram_mb);
@@ -133,7 +133,10 @@
     }
     const parts = [];
     if (res.boost_mode) {
-      parts.push("BOOST 100% (Đi bộ)");
+      const idleStates = ["STOPPED", "PAUSED", "RARE_AURA_PAUSED", "OUT_OF_POTIONS"];
+      parts.push(
+        idleStates.includes(state) ? "100% CPU (Đang dừng)" : "BOOST 100% (Đi bộ)"
+      );
     } else if (lim.enabled) {
       const coresText = lim.max_cpu_cores > 0 ? `${lim.max_cpu_cores} nhân` : "Tất cả nhân";
       parts.push(`CPU ${lim.cpu_cap_percent}% (${coresText})`);
@@ -166,7 +169,7 @@
       if ($("statPurged")) $("statPurged").textContent = String(s.purged_rage_count ?? 0);
       if ($("statNextPurge")) $("statNextPurge").textContent = formatDuration(s.next_purge_in_sec);
       if ($("statUptime")) $("statUptime").textContent = formatDuration(s.uptime_sec);
-      renderResources(s.resources);
+      renderResources(s.resources, s.state);
 
       const errEl = $("errorBanner");
       if (errEl) {

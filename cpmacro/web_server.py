@@ -47,7 +47,7 @@ from cpmacro.dpapi_auth import (
     verify_and_save_password,
 )
 from cpmacro.input_driver import InputDriver
-from cpmacro.macro_engine import MacroEngine
+from cpmacro.macro_engine import MacroEngine, MacroState
 from cpmacro.resource_optimizer import (
     ResourceOptimizer,
     apply_roblox_fps_cap,
@@ -437,14 +437,18 @@ def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
                     )
                     return
 
-                local_hwnd = ctx.engine.get_status().get("attached_hwnd")
+                local_status = ctx.engine.get_status()
+                local_hwnd = local_status.get("attached_hwnd")
+                cur_state = local_status.get("state")
                 local_pid = ctx.optimizer.get_hwnd_pid(local_hwnd) if local_hwnd else None
                 cfg = ctx.config_manager.get()
-                limits_res = (
-                    ctx.optimizer.apply_roblox_limits(local_pid, cfg, force=True)
-                    if local_pid
-                    else None
-                )
+                if local_pid:
+                    if cur_state in (MacroState.CAULDRON_SPAM, MacroState.SCHEDULED_PURGE):
+                        limits_res = ctx.optimizer.apply_roblox_limits(local_pid, cfg, force=True)
+                    else:
+                        limits_res = ctx.optimizer.restore_roblox_defaults(local_pid)
+                else:
+                    limits_res = None
                 trim_res = ctx.optimizer.trim_process_ram(local_pid, include_self=True)
                 resources = ctx.optimizer.collect_telemetry(local_pid, cfg)
                 self._send_json(
