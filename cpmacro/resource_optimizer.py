@@ -697,6 +697,10 @@ class ResourceOptimizer:
                 "job_ok": job_ok,
             }
 
+    def restore_roblox_defaults(self, pid: int) -> dict[str, Any]:
+        """Restore Roblox process to normal priority, all CPU cores, and no Job CPU cap."""
+        return self.apply_roblox_limits(pid, {"resource_opt": {"enabled": False}}, force=True)
+
     def set_boost_mode(
         self,
         pid: int,
@@ -982,7 +986,16 @@ class ResourceOptimizer:
         }
 
     def close(self) -> None:
-        """Close any open Job Object handle without terminating assigned processes."""
+        """Restore tracked processes to defaults and close any open Job Object handle."""
+        with self._lock:
+            pids = set(self._last_applied_spec.keys()) | set(self._affinity_restricted_pids)
+            if self._job_pid is not None:
+                pids.add(self._job_pid)
+        for pid in pids:
+            try:
+                self.apply_roblox_limits(pid, {"resource_opt": {"enabled": False}}, force=True)
+            except Exception:
+                pass
         with self._lock:
             self._close_job_handle_unlocked()
 

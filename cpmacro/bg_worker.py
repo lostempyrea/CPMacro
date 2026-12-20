@@ -561,23 +561,30 @@ def run_bg_worker(ipc_dir: Path | None = None) -> int:
                 boost_enabled = bool(
                     cfg_cur.get("resource_opt", {}).get("boost_during_join_and_walk", True)
                 )
-                in_active_craft_or_paused = state in (
-                    MacroState.CAULDRON_SPAM,
-                    MacroState.SCHEDULED_PURGE,
+                in_idle_state = state in (
+                    MacroState.STOPPED,
                     MacroState.PAUSED,
                     MacroState.RARE_AURA_PAUSED,
+                    MacroState.OUT_OF_POTIONS,
+                )
+                in_active_afk_craft = state in (
+                    MacroState.CAULDRON_SPAM,
+                    MacroState.SCHEDULED_PURGE,
                 )
                 boot_grace_active = (
                     roblox_attached_mono > 0.0 and (now_mono - roblox_attached_mono) < 60.0
                 )
-                need_boost = boost_enabled and (
-                    (not in_active_craft_or_paused) or boot_grace_active
-                )
+                if in_idle_state:
+                    need_boost = True
+                else:
+                    need_boost = boost_enabled and (
+                        (not in_active_afk_craft) or boot_grace_active
+                    )
                 optimizer.set_boost_mode(roblox_pid, need_boost, cfg_cur)
                 if pid_changed_this_tick:
                     resources_telemetry = optimizer.collect_telemetry(roblox_pid, cfg_cur)
                     last_telemetry_mono = now_mono
-                if not need_boost:
+                if not need_boost and not in_idle_state:
                     optimizer.maybe_periodic_trim(roblox_pid, cfg_cur, now_mono)
                     optimizer.maybe_cleanup_webview2(session_id, cfg_cur, now_mono=now_mono)
 
@@ -634,8 +641,12 @@ def run_bg_worker(ipc_dir: Path | None = None) -> int:
                             last_cmd_error = "Đang trong thời gian chờ khởi chạy lại Roblox"
                     elif action == "optimize_now":
                         cfg_cur = config_manager.get()
+                        cur_state = engine.get_status().get("state")
                         if roblox_pid:
-                            optimizer.apply_roblox_limits(roblox_pid, cfg_cur, force=True)
+                            if cur_state in (MacroState.CAULDRON_SPAM, MacroState.SCHEDULED_PURGE):
+                                optimizer.apply_roblox_limits(roblox_pid, cfg_cur, force=True)
+                            else:
+                                optimizer.restore_roblox_defaults(roblox_pid)
                         optimizer.trim_process_ram(roblox_pid, include_self=True)
                         optimizer.maybe_cleanup_webview2(
                             session_id, cfg_cur, now_mono=now_mono, force=True
