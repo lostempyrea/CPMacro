@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cpmacro.potions.base import PotionRecipe
+from cpmacro.potions.base import IngredientSpec, PotionRecipe
 
 RAGE_POTION_RECIPE = PotionRecipe(
     id="rage_potion",
@@ -17,4 +17,9 @@ RAGE_POTION_RECIPE = PotionRecipe(
     selected_detector="detect_rage_recipe_selected",
     default_add_interval_ms=1000,
     default_craft_interval_ms=3000,
+    ingredients=(
+        IngredientSpec("Speed Potion", "speed_add_btn", 0.3843, is_base_potion=True),
+        IngredientSpec("Diaboli", "diaboli_add_btn", 0.4333, aura_filter_name="Diaboli"),
+        IngredientSpec("Rage", "rage_add_btn", 0.4824, aura_filter_name="Rage"),
+    ),
 )
