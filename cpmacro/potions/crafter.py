@@ -223,4 +223,22 @@ class PotionCrafter:
                         self._reopen_cauldron(hwnd, cfg)
                         return
 
-        self._sleep_ms(min(cycle_delay, 200.0))
+        if bool(cfg.get("eco_capture_mode", True)):
+            now_after = self._clock()
+            rem_add = (
+                max(0.0, add_interval_sec - (now_after - self._last_add_ts))
+                if self._last_add_ts is not None
+                else 0.0
+            )
+            rem_craft = (
+                max(0.0, craft_interval_sec - (now_after - self._last_craft_ts))
+                if self._last_craft_ts is not None
+                else 0.0
+            )
+            sleep_ms = min(
+                1000.0,
+                max(min(cycle_delay, 200.0), min(rem_add, rem_craft) * 1000.0),
+            )
+            self._sleep_ms(sleep_ms)
+        else:
+            self._sleep_ms(min(cycle_delay, 200.0))

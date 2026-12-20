@@ -6,8 +6,11 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
+import select
+import socket
 import subprocess
 import sys
 import threading
@@ -26,13 +29,17 @@ IS_WINDOWS = sys.platform == "win32"
 
 from cpmacro import __version__
 from cpmacro.bg_worker import (
+    clear_session_lease,
     get_bg_ipc_dir,
+    get_session_lease_path,
     get_worker_snapshot_path,
     get_worker_status_path,
+    is_session_lease_valid,
     read_worker_status,
     send_worker_command,
 )
 from cpmacro.child_session import (
+    disable_background_worker_task,
     get_child_session_host_exe_path,
     get_child_session_status,
     start_seamless_background_mode,
@@ -94,15 +101,19 @@ def _reattach_child_session_host(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
     )
     try:
+        cmd = [
+            str(exe_path),
+            "--stdin-creds",
+            "--status-file",
+            str(status_path),
+            "--host-pid",
+            str(os.getpid()),
+        ]
+        if is_session_lease_valid(ipc_dir=ipc_dir):
+            cmd.extend(["--lease-file", str(get_session_lease_path(ipc_dir=ipc_dir))])
+        cmd.extend([str(w), str(h)])
         proc = subprocess.Popen(
-            [
-                str(exe_path),
-                "--stdin-creds",
-                "--status-file",
-                str(status_path),
-                str(w),
-                str(h),
-            ],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -135,6 +146,7 @@ class _AppContext:
         bg_ipc_dir: Path,
         bg_auth_path: Path,
         updater: AutoUpdater | None = None,
+        shutdown_event: threading.Event | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.engine = engine
@@ -150,18 +162,68 @@ class _AppContext:
         self.bg_ipc_dir = bg_ipc_dir
         self.bg_auth_path = bg_auth_path
         self.optimizer = ResourceOptimizer()
+        self.shutdown_event = shutdown_event if shutdown_event is not None else threading.Event()
+        self._ui_lock = threading.Lock()
+        self._ui_clients = 0
+        self._ui_ever_connected = False
+        self._ui_last_disconnect_mono: float | None = None
+        self._updating = False
 
         def _before_update_exit() -> None:
+            self.mark_updating()
             try:
                 worker_active, _ = read_worker_status(ipc_dir=self.bg_ipc_dir)
                 if worker_active:
-                    send_worker_command("shutdown_worker", wait_timeout_sec=1.5, ipc_dir=self.bg_ipc_dir)
+                    send_worker_command("shutdown_worker", wait_timeout_sec=2.5, ipc_dir=self.bg_ipc_dir)
                     time.sleep(0.3)
+            except Exception:
+                pass
+            try:
+                clear_session_lease(ipc_dir=self.bg_ipc_dir)
+            except Exception:
+                pass
+            try:
+                disable_background_worker_task()
             except Exception:
                 pass
             engine.shutdown()
 
         self.updater = updater if updater is not None else AutoUpdater(on_before_exit=_before_update_exit)
+
+    def mark_updating(self) -> None:
+        with self._ui_lock:
+            self._updating = True
+
+    def is_updating(self) -> bool:
+        with self._ui_lock:
+            if self._updating:
+                return True
+        try:
+            return self.updater.get_status().get("state") in ("downloading", "applying")
+        except Exception:
+            return False
+
+    def register_ui_client(self) -> None:
+        with self._ui_lock:
+            self._ui_clients += 1
+            self._ui_ever_connected = True
+            self._ui_last_disconnect_mono = None
+
+    def unregister_ui_client(self) -> None:
+        with self._ui_lock:
+            self._ui_clients = max(0, self._ui_clients - 1)
+            if self._ui_clients == 0:
+                self._ui_last_disconnect_mono = time.monotonic()
+
+    def should_auto_exit(self, grace_sec: float = 3.5) -> bool:
+        if self.is_updating():
+            return False
+        with self._ui_lock:
+            if not self._ui_ever_connected or self._ui_clients > 0:
+                return False
+            if self._ui_last_disconnect_mono is None:
+                return False
+            return (time.monotonic() - self._ui_last_disconnect_mono) >= float(grace_sec)
 
 
 def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
@@ -338,11 +400,59 @@ def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_bytes(HTTPStatus.OK, "image/png", encoded.tobytes())
                 return
 
+            if path == "/api/app/events":
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+                ctx.register_ui_client()
+                try:
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+                    last_ping = time.monotonic()
+                    while not ctx.shutdown_event.is_set():
+                        readable, _, _ = select.select([self.connection], [], [], 0.5)
+                        if readable:
+                            try:
+                                peek = self.connection.recv(1, socket.MSG_PEEK)
+                                if not peek:
+                                    break
+                                if not self.connection.recv(1024):
+                                    break
+                            except OSError:
+                                break
+                        if ctx.shutdown_event.is_set():
+                            break
+                        now_m = time.monotonic()
+                        if now_m - last_ping >= 15.0:
+                            last_ping = now_m
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    pass
+                finally:
+                    ctx.unregister_ui_client()
+                self.close_connection = True
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
 
         def do_POST(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             path = parsed.path
+
+            if path == "/api/app/closing":
+                length_hdr = self.headers.get("Content-Length")
+                if length_hdr:
+                    try:
+                        length = int(length_hdr)
+                        if 0 < length <= 65536:
+                            self.rfile.read(length)
+                    except (ValueError, OSError):
+                        pass
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
 
             try:
                 body = self._read_json_body()
@@ -821,10 +931,12 @@ class WebServer:
         bg_auth_path: Path | None = None,
         updater: AutoUpdater | None = None,
         auto_check_updates_on_start: bool = True,
+        shutdown_event: threading.Event | None = None,
     ) -> None:
         resolved_ipc_dir = Path(bg_ipc_dir) if bg_ipc_dir is not None else get_bg_ipc_dir()
         resolved_auth_path = Path(bg_auth_path) if bg_auth_path is not None else get_bg_auth_path()
 
+        self.shutdown_event = shutdown_event if shutdown_event is not None else threading.Event()
         self._auto_check_updates_on_start = bool(auto_check_updates_on_start)
         self._ctx = _AppContext(
             config_manager=config_manager,
@@ -843,6 +955,7 @@ class WebServer:
             bg_ipc_dir=resolved_ipc_dir,
             bg_auth_path=resolved_auth_path,
             updater=updater,
+            shutdown_event=self.shutdown_event,
         )
         handler_cls = _make_handler(self._ctx)
         self._httpd = ThreadingHTTPServer((host, port), handler_cls)
@@ -873,7 +986,14 @@ class WebServer:
     def serve_forever(self) -> None:
         self._httpd.serve_forever()
 
+    def should_auto_exit(self, grace_sec: float = 3.5) -> bool:
+        return self._ctx.should_auto_exit(grace_sec=grace_sec)
+
+    def is_updating(self) -> bool:
+        return self._ctx.is_updating()
+
     def shutdown(self) -> None:
+        self.shutdown_event.set()
         self._httpd.shutdown()
         self._httpd.server_close()
         if self._thread is not None and self._thread.is_alive():

@@ -362,7 +362,7 @@
     if ($("cfg_res_enabled")) $("cfg_res_enabled").checked = ro.enabled !== false;
     if ($("cfg_res_cpu_cap")) $("cfg_res_cpu_cap").value = ro.roblox_cpu_cap_percent ?? 35;
     if ($("cfg_res_priority")) $("cfg_res_priority").value = ro.roblox_priority || "below_normal";
-    if ($("cfg_res_max_cores")) $("cfg_res_max_cores").value = ro.roblox_max_cpu_cores ?? 2;
+    if ($("cfg_res_max_cores")) $("cfg_res_max_cores").value = ro.roblox_max_cpu_cores ?? 0;
     if ($("cfg_res_ram_trim_sec")) $("cfg_res_ram_trim_sec").value = ro.ram_trim_interval_sec ?? 60;
     if ($("cfg_res_fps_cap")) $("cfg_res_fps_cap").value = ro.roblox_fps_cap ?? 0;
     if ($("cfg_res_boost_walk")) $("cfg_res_boost_walk").checked = ro.boost_during_join_and_walk !== false;
@@ -523,7 +523,7 @@
           enabled: $("cfg_res_enabled") ? $("cfg_res_enabled").checked : true,
           roblox_cpu_cap_percent: Number($("cfg_res_cpu_cap") ? $("cfg_res_cpu_cap").value : 35),
           roblox_priority: $("cfg_res_priority") ? $("cfg_res_priority").value : "below_normal",
-          roblox_max_cpu_cores: Number($("cfg_res_max_cores") ? $("cfg_res_max_cores").value : 2),
+          roblox_max_cpu_cores: Number($("cfg_res_max_cores") ? $("cfg_res_max_cores").value : 0),
           ram_trim_interval_sec: Number($("cfg_res_ram_trim_sec") ? $("cfg_res_ram_trim_sec").value : 60),
           roblox_fps_cap: Number($("cfg_res_fps_cap") ? $("cfg_res_fps_cap").value : 0),
           boost_during_join_and_walk: $("cfg_res_boost_walk") ? $("cfg_res_boost_walk").checked : true,
@@ -936,6 +936,7 @@
   }
 
   function waitForRestartAndReload(previousVersion) {
+    isRestartingForUpdate = true;
     if (restartWatchActive) return;
     restartWatchActive = true;
     const startedAt = Date.now();
@@ -1145,6 +1146,42 @@
   // Boot + adaptive polling
   let pollTimer = null;
   let pollInFlight = false;
+  let appEventsSource = null;
+  let isRestartingForUpdate = false;
+  let closingBeaconSent = false;
+
+  function connectAppEvents() {
+    if (typeof EventSource === "undefined") return;
+    if (appEventsSource) {
+      try {
+        appEventsSource.close();
+      } catch (_) {}
+      appEventsSource = null;
+    }
+    try {
+      appEventsSource = new EventSource("/api/app/events");
+    } catch (_) {
+      appEventsSource = null;
+    }
+  }
+
+  function handleAppUnload() {
+    if (appEventsSource) {
+      try {
+        appEventsSource.close();
+      } catch (_) {}
+      appEventsSource = null;
+    }
+    if (!isRestartingForUpdate && !closingBeaconSent && navigator.sendBeacon) {
+      closingBeaconSent = true;
+      try {
+        navigator.sendBeacon("/api/app/closing");
+      } catch (_) {}
+    }
+  }
+
+  window.addEventListener("pagehide", handleAppUnload);
+  window.addEventListener("beforeunload", handleAppUnload);
 
   async function runPollCycle() {
     if (pollInFlight) return;
@@ -1171,6 +1208,7 @@
     }
   });
 
+  connectAppEvents();
   refreshWindows();
   loadConfig();
   runPollCycle();
