@@ -20,7 +20,7 @@ DEFAULT_RESOURCE_OPT: dict[str, Any] = {
     "enabled": True,
     "roblox_cpu_cap_percent": 35,
     "roblox_priority": "below_normal",
-    "roblox_max_cpu_cores": 2,
+    "roblox_max_cpu_cores": 0,
     "ram_trim_interval_sec": 60,
     "roblox_fps_cap": 0,
     "boost_during_join_and_walk": True,

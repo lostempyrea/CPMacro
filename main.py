@@ -6,13 +6,24 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import webbrowser
 
-from cpmacro.bg_worker import is_bg_worker_active, run_bg_worker, send_worker_command
+from cpmacro.bg_worker import (
+    is_bg_worker_active,
+    read_session_lease,
+    run_bg_worker,
+    send_worker_command,
+)
+from cpmacro.child_session import (
+    disable_background_worker_task,
+    stop_seamless_background_mode,
+)
 from cpmacro.config_manager import ConfigManager
 from cpmacro.discord_notifier import DiscordNotifier
 from cpmacro.input_driver import GlobalHotkeyPoller, InputDriver
@@ -111,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         on_toggle=_on_f1_toggle,
         on_emergency_stop=_on_f3_stop,
     )
+    shutdown_event = threading.Event()
     try:
         web = WebServer(
             config_manager=config_manager,
@@ -118,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
             input_driver=input_driver,
             host="127.0.0.1",
             port=args.port,
+            shutdown_event=shutdown_event,
         )
         web.start()
     except OSError:
@@ -133,6 +146,17 @@ def main(argv: list[str] | None = None) -> int:
 
     hotkeys.start()
 
+    def _on_signal(_signum: int, _frame: object) -> None:
+        shutdown_event.set()
+
+    for _sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        _sig = getattr(signal, _sig_name, None)
+        if _sig is not None:
+            try:
+                signal.signal(_sig, _on_signal)
+            except (ValueError, OSError):
+                pass
+
     print("=" * 60)
     print("  CPMacro - Instant Rage Potion Crafter (Sol's RNG)")
     print(f"  DPI Awareness : {dpi_mode}")
@@ -144,11 +168,23 @@ def main(argv: list[str] | None = None) -> int:
         _open_app_browser(web.url)
 
     try:
-        while True:
-            time.sleep(0.5)
+        while not shutdown_event.wait(1.0):
+            if not args.no_browser and web.should_auto_exit(grace_sec=3.5):
+                break
     except KeyboardInterrupt:
         print("\n[CPMacro] Shutting down...")
     finally:
+        shutdown_event.set()
+        if not web.is_updating():
+            try:
+                if read_session_lease() is not None or is_bg_worker_active():
+                    stop_seamless_background_mode()
+            except Exception:
+                pass
+            try:
+                disable_background_worker_task()
+            except Exception:
+                pass
         hotkeys.stop()
         engine.shutdown()
         discord.stop()

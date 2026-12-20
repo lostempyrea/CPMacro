@@ -85,6 +85,8 @@ if IS_WINDOWS:
         _wtsapi32.WTSIsChildSessionsEnabled.restype = wintypes.BOOL
         _wtsapi32.WTSEnableChildSessions.argtypes = [wintypes.BOOL]
         _wtsapi32.WTSEnableChildSessions.restype = wintypes.BOOL
+        _wtsapi32.WTSLogoffSession.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL]
+        _wtsapi32.WTSLogoffSession.restype = wintypes.BOOL
     except OSError:
         _wtsapi32 = None
 
@@ -113,6 +115,7 @@ def get_child_session_host_exe_path() -> Path:
         if (
             not mutable_exe.is_file()
             or mutable_exe.stat().st_size != bundle_exe.stat().st_size
+            or int(bundle_exe.stat().st_mtime) > int(mutable_exe.stat().st_mtime)
         ):
             try:
                 shutil.copy2(bundle_exe, mutable_exe)
@@ -426,6 +429,67 @@ def _build_worker_task_xml(
     )
 
 
+def get_background_worker_task_name() -> str | None:
+    """Return Scheduled Task name 'CPMacro Background <short_user>' for current Windows user."""
+    domain_user = _get_current_domain_user()
+    if not domain_user:
+        return None
+    short_user = re.sub(r'[\\/:*?"<>|]+', "_", domain_user.split("\\")[-1]).strip() or "User"
+    return f"CPMacro Background {short_user}"
+
+
+def disable_background_worker_task() -> tuple[bool, str]:
+    """Disable Scheduled Task 'CPMacro Background <USER>' so other RDP/Child sessions do not auto-spawn worker."""
+    if not IS_WINDOWS:
+        return False, "Task Scheduler chỉ hỗ trợ trên Windows."
+
+    task_name = get_background_worker_task_name()
+    if not task_name:
+        return False, "Không xác định được tài khoản Windows (DOMAIN\\USER)."
+
+    try:
+        proc = subprocess.run(
+            ["schtasks", "/change", "/tn", task_name, "/disable"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        if proc.returncode == 0:
+            return True, task_name
+        out = (proc.stderr or proc.stdout or "").strip()
+        low = out.lower()
+        if any(
+            marker in low
+            for marker in (
+                "cannot find",
+                "does not exist",
+                "không tìm thấy",
+                "system cannot find",
+            )
+        ):
+            return True, task_name
+        return False, out or f"exit {proc.returncode}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def logoff_child_session(session_id: int | None) -> bool:
+    """Log off the given non-console Windows session via WTSLogoffSession."""
+    if not IS_WINDOWS or _wtsapi32 is None or _kernel32 is None:
+        return False
+    if not isinstance(session_id, int) or isinstance(session_id, bool) or session_id <= 0:
+        return False
+    console_sid = int(_kernel32.WTSGetActiveConsoleSessionId())
+    if console_sid == 0xFFFFFFFF or session_id == console_sid:
+        return False
+    try:
+        return bool(_wtsapi32.WTSLogoffSession(0, int(session_id), False))
+    except Exception:
+        return False
+
+
 def arm_background_worker_task() -> tuple[bool, str]:
     """Register Scheduled Task 'CPMacro Background <USER>' to start --bg-worker on session connect."""
     if not IS_WINDOWS:
@@ -435,8 +499,9 @@ def arm_background_worker_task() -> tuple[bool, str]:
     if not domain_user:
         return False, "Không xác định được tài khoản Windows (DOMAIN\\USER)."
 
-    short_user = re.sub(r'[\\/:*?"<>|]+', "_", domain_user.split("\\")[-1]).strip() or "User"
-    task_name = f"CPMacro Background {short_user}"
+    task_name = get_background_worker_task_name()
+    if not task_name:
+        return False, "Không xác định được tên Task Scheduler."
 
     if getattr(sys, "frozen", False):
         mutable_root = get_mutable_root()
@@ -488,13 +553,19 @@ def arm_background_worker_task() -> tuple[bool, str]:
     return False, f"Không thể đăng ký Task Scheduler '{task_name}': {last_err}"
 
 
-def _terminate_matching_processes(exe_name_lower: str, session_filter: str | None = None) -> int:
+def _terminate_matching_processes(
+    exe_name_lower: str,
+    session_filter: str | None = None,
+    target_session_id: int | None = None,
+) -> int:
     """Terminate processes matching exe_name_lower.
 
     session_filter:
       - None: terminate in any session
       - 'console': terminate only if ProcessIdToSessionId(pid) == console_sid
       - 'non_console': terminate only if ProcessIdToSessionId(pid) != console_sid
+    target_session_id:
+      - If provided, terminate only processes in that exact Windows session ID.
     """
     if not IS_WINDOWS or _kernel32 is None:
         return 0
@@ -518,10 +589,12 @@ def _terminate_matching_processes(exe_name_lower: str, session_filter: str | Non
             pid = int(pe.th32ProcessID)
             if name == exe_name_lower and pid > 0:
                 match = True
-                if session_filter is not None:
+                if target_session_id is not None or session_filter is not None:
                     sid = wintypes.DWORD(0)
                     if not _kernel32.ProcessIdToSessionId(pid, ctypes.byref(sid)):
                         match = False
+                    elif target_session_id is not None:
+                        match = int(sid.value) == int(target_session_id)
                     elif session_filter == "console":
                         match = int(sid.value) == int(console_sid)
                     elif session_filter == "non_console":
@@ -573,9 +646,15 @@ def start_seamless_background_mode(
         _terminate_matching_processes("robloxplayerbeta.exe", session_filter="console")
     _terminate_matching_processes("robloxplayerbeta.exe", session_filter="non_console")
 
-    from cpmacro.bg_worker import clear_bg_ipc_files, get_worker_status_path
+    from cpmacro.bg_worker import (
+        clear_bg_ipc_files,
+        clear_session_lease,
+        get_worker_status_path,
+        write_session_lease,
+    )
 
     clear_bg_ipc_files()
+    lease_path = write_session_lease(host_pid=os.getpid())
     status_path = get_worker_status_path()
     status_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -592,6 +671,10 @@ def start_seamless_background_mode(
                 "--stdin-creds",
                 "--status-file",
                 str(status_path),
+                "--host-pid",
+                str(os.getpid()),
+                "--lease-file",
+                str(lease_path),
                 str(w),
                 str(h),
             ],
@@ -606,6 +689,8 @@ def start_seamless_background_mode(
         proc.stdin.flush()
         proc.stdin.close()
     except OSError as exc:
+        clear_session_lease()
+        disable_background_worker_task()
         return False, f"Không thể khởi chạy CpMacroChildSessionHost.exe: {exc}"
 
     return True, f"Đã khởi chạy Roblox chạy ngầm ({w}x{h}) qua tài khoản {creds['user']}."
@@ -616,15 +701,43 @@ def stop_seamless_background_mode() -> tuple[bool, str]:
     if not IS_WINDOWS:
         return False, "Windows Child Session chỉ hỗ trợ trên Windows."
 
-    from cpmacro.bg_worker import clear_bg_ipc_files, read_worker_status, send_worker_command
+    from cpmacro.bg_worker import (
+        clear_bg_ipc_files,
+        clear_session_lease,
+        read_session_lease,
+        read_worker_status,
+        send_worker_command,
+    )
 
-    worker_active, _ = read_worker_status()
+    worker_active, worker_status = read_worker_status()
+    worker_sid = worker_status.get("session_id") if isinstance(worker_status, dict) else None
+    had_lease = read_session_lease() is not None
+
+    clear_session_lease()
+    disable_background_worker_task()
+
     if worker_active:
-        send_worker_command("shutdown_worker", wait_timeout_sec=1.2)
+        send_worker_command("shutdown_worker", wait_timeout_sec=2.5)
         time.sleep(0.25)
 
     _terminate_matching_processes("cpmacrochildsessionhost.exe", session_filter=None)
-    _terminate_matching_processes("robloxplayerbeta.exe", session_filter="non_console")
+    _terminate_matching_processes("cpmacro.exe", session_filter="non_console")
+
+    console_sid = int(_kernel32.WTSGetActiveConsoleSessionId()) if _kernel32 is not None else 0xFFFFFFFF
+    valid_worker_sid = (
+        (worker_active or had_lease)
+        and isinstance(worker_sid, int)
+        and not isinstance(worker_sid, bool)
+        and worker_sid > 0
+        and console_sid != 0xFFFFFFFF
+        and worker_sid != console_sid
+    )
+    if valid_worker_sid:
+        _terminate_matching_processes("robloxplayerbeta.exe", target_session_id=worker_sid)
+        logoff_child_session(worker_sid)
+    elif had_lease:
+        _terminate_matching_processes("robloxplayerbeta.exe", session_filter="non_console")
+
     clear_bg_ipc_files()
     return True, "Đã đóng phiên Roblox chạy ngầm."
 

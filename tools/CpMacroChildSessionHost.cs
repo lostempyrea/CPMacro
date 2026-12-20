@@ -75,12 +75,15 @@ namespace CpMacroChildSessionHost
         private readonly string _domain;
         private readonly string _password;
         private readonly string _statusFile;
+        private readonly int _hostPid;
+        private readonly string _leaseFile;
 
         private RdpAxHost _axHost;
         private object _ocx;
         private string _activeClsid;
         private Timer _selfTestTimer;
         private Timer _statusPollTimer;
+        private Timer _hostWatchTimer;
         private Stopwatch _splashWatch;
 
         private Panel _splashPanel;
@@ -96,7 +99,9 @@ namespace CpMacroChildSessionHost
             string user,
             string domain,
             string password,
-            string statusFile)
+            string statusFile,
+            int hostPid,
+            string leaseFile)
         {
             _desktopWidth = desktopWidth;
             _desktopHeight = desktopHeight;
@@ -105,6 +110,8 @@ namespace CpMacroChildSessionHost
             _domain = domain ?? string.Empty;
             _password = password ?? string.Empty;
             _statusFile = statusFile ?? string.Empty;
+            _hostPid = hostPid;
+            _leaseFile = leaseFile ?? string.Empty;
 
             Text = "CPMacro \u2014 Background Child Session (Sol's RNG)";
             ClientSize = new Size(1280, 720);
@@ -262,7 +269,59 @@ namespace CpMacroChildSessionHost
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            if (!_selfTest && (_hostPid > 0 || !string.IsNullOrEmpty(_leaseFile)))
+            {
+                _hostWatchTimer = new Timer();
+                _hostWatchTimer.Interval = 1500;
+                _hostWatchTimer.Tick += OnHostWatchTick;
+                _hostWatchTimer.Start();
+            }
             BeginInvoke((MethodInvoker)ConnectChildSession);
+        }
+
+        private void OnHostWatchTick(object sender, EventArgs e)
+        {
+            bool shouldExit = false;
+            if (_hostPid > 0)
+            {
+                try
+                {
+                    using (var proc = Process.GetProcessById(_hostPid))
+                    {
+                        if (proc.HasExited)
+                        {
+                            shouldExit = true;
+                        }
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    shouldExit = true;
+                }
+                catch
+                {
+                }
+            }
+
+            if (!shouldExit && !string.IsNullOrEmpty(_leaseFile))
+            {
+                if (!File.Exists(_leaseFile))
+                {
+                    shouldExit = true;
+                }
+            }
+
+            if (shouldExit)
+            {
+                if (_hostWatchTimer != null)
+                {
+                    _hostWatchTimer.Stop();
+                    _hostWatchTimer.Dispose();
+                    _hostWatchTimer = null;
+                }
+                DisconnectSafely();
+                Close();
+            }
         }
 
         private static Exception GetInnermostException(Exception ex)
@@ -659,6 +718,12 @@ namespace CpMacroChildSessionHost
                 _statusPollTimer.Dispose();
                 _statusPollTimer = null;
             }
+            if (_hostWatchTimer != null)
+            {
+                _hostWatchTimer.Stop();
+                _hostWatchTimer.Dispose();
+                _hostWatchTimer = null;
+            }
             DisconnectSafely();
             base.OnFormClosing(e);
         }
@@ -671,6 +736,8 @@ namespace CpMacroChildSessionHost
             bool selfTest = false;
             bool stdinCreds = false;
             string statusFile = string.Empty;
+            int hostPid = 0;
+            string leaseFile = string.Empty;
             int dimIndex = 0;
 
             for (int i = 0; i < args.Length; i++)
@@ -689,6 +756,20 @@ namespace CpMacroChildSessionHost
                 if (string.Equals(arg, "--status-file", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     statusFile = args[++i];
+                    continue;
+                }
+                if (string.Equals(arg, "--host-pid", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    int parsedPid;
+                    if (int.TryParse(args[++i], out parsedPid) && parsedPid > 0)
+                    {
+                        hostPid = parsedPid;
+                    }
+                    continue;
+                }
+                if (string.Equals(arg, "--lease-file", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    leaseFile = args[++i];
                     continue;
                 }
                 int val;
@@ -721,7 +802,7 @@ namespace CpMacroChildSessionHost
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new ChildSessionForm(width, height, selfTest, user, domain, password, statusFile));
+            Application.Run(new ChildSessionForm(width, height, selfTest, user, domain, password, statusFile, hostPid, leaseFile));
         }
     }
 }

@@ -597,7 +597,7 @@ class MacroEngine:
             remaining = deadline - self._clock()
             if remaining <= 0:
                 return True
-            self._wake_event.wait(min(0.05, remaining))
+            self._wake_event.wait(min(1.0, remaining))
             self._wake_event.clear()
         return False
 
@@ -704,7 +704,7 @@ class MacroEngine:
                 if should_auto_retry:
                     self.start_full_afk()
                     continue
-                self._wake_event.wait(0.25)
+                self._wake_event.wait(1.0)
                 self._wake_event.clear()
                 continue
 

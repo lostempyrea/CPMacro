@@ -1234,13 +1234,13 @@ class InputDriver:
 
 
 class GlobalHotkeyPoller:
-    """30ms edge-triggered global hotkey poller for F1 (Start/Pause) and F3 (Emergency Stop)."""
+    """80ms edge-triggered global hotkey poller for F1 (Start/Pause) and F3 (Emergency Stop)."""
 
     def __init__(
         self,
         on_toggle: Callable[[], None],
         on_emergency_stop: Callable[[], None],
-        poll_interval_sec: float = 0.03,
+        poll_interval_sec: float = 0.08,
     ) -> None:
         self._on_toggle = on_toggle
         self._on_emergency_stop = on_emergency_stop

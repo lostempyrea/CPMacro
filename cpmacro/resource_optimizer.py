@@ -367,7 +367,6 @@ CHILD_SESSION_FORCE_KILL_EXES: frozenset[str] = frozenset(
         "msedgewebview2.exe",
         "widgetservice.exe",
         "widgets.exe",
-        "mmacro.exe",
     }
 )
 
@@ -382,6 +381,8 @@ def _is_child_session_process_allowed(
 ) -> bool:
     """Return True if a process inside the Child Session is essential and must be kept alive."""
     if pid in protected_pids:
+        return True
+    if exe_name_lower.startswith("mmacro"):
         return True
     if exe_name_lower in CHILD_SESSION_FORCE_KILL_EXES:
         return False

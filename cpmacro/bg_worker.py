@@ -15,7 +15,12 @@ from typing import Any
 
 import cv2
 
-from cpmacro.child_session import build_roblox_deeplink, is_running_in_child_session
+from cpmacro.child_session import (
+    build_roblox_deeplink,
+    disable_background_worker_task,
+    is_running_in_child_session,
+    logoff_child_session,
+)
 from cpmacro.config_manager import ConfigManager, get_mutable_root
 from cpmacro.discord_notifier import DiscordNotifier
 from cpmacro.input_driver import InputDriver, ensure_english_keyboard_layout
@@ -35,6 +40,10 @@ from cpmacro.window_capture import (
 )
 
 IS_WINDOWS = sys.platform == "win32"
+
+SYNCHRONIZE = 0x00100000
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+STILL_ACTIVE = 259
 
 WORKER_HEARTBEAT_MAX_AGE_SEC = 5.0
 ROBLOX_LAUNCH_COOLDOWN_SEC = 25.0
@@ -129,6 +138,15 @@ if IS_WINDOWS:
 
     _kernel32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
     _kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
+
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+
+    _kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
 else:
     winreg = None  # type: ignore[assignment]
     _user32 = None
@@ -152,6 +170,87 @@ def get_worker_cmd_path(ipc_dir: Path | None = None) -> Path:
 
 def get_worker_snapshot_path(ipc_dir: Path | None = None) -> Path:
     return (ipc_dir or get_bg_ipc_dir()) / "snapshot.png"
+
+
+def get_session_lease_path(ipc_dir: Path | None = None) -> Path:
+    return (ipc_dir or get_bg_ipc_dir()) / "session_lease.json"
+
+
+def is_process_alive(pid: int) -> bool:
+    """Return True if the process with the given PID is currently running."""
+    try:
+        target_pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if target_pid <= 0:
+        return False
+
+    if IS_WINDOWS and _kernel32 is not None:
+        handle = _kernel32.OpenProcess(
+            SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            False,
+            target_pid,
+        )
+        if not handle:
+            return ctypes.get_last_error() == 5
+        try:
+            exit_code = wintypes.DWORD(0)
+            if not _kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return int(exit_code.value) == STILL_ACTIVE
+        finally:
+            _kernel32.CloseHandle(handle)
+
+    try:
+        os.kill(target_pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def write_session_lease(host_pid: int | None = None, ipc_dir: Path | None = None) -> Path:
+    """Atomically write session_lease.json claiming ownership of the Child Session."""
+    lease_path = get_session_lease_path(ipc_dir)
+    payload = {
+        "owner": "cpmacro",
+        "host_pid": int(host_pid or os.getpid()),
+        "created_at": time.time(),
+    }
+    _atomic_write_json(lease_path, payload)
+    return lease_path
+
+
+def read_session_lease(ipc_dir: Path | None = None) -> dict[str, Any] | None:
+    """Read session_lease.json if present and valid JSON."""
+    return _read_json_safe(get_session_lease_path(ipc_dir))
+
+
+def clear_session_lease(ipc_dir: Path | None = None) -> None:
+    """Remove session_lease.json if it exists."""
+    lease_path = get_session_lease_path(ipc_dir)
+    try:
+        if lease_path.exists():
+            lease_path.unlink()
+    except OSError:
+        pass
+
+
+def is_session_lease_valid(ipc_dir: Path | None = None) -> bool:
+    """Return True if session_lease.json exists, is owned by cpmacro, and host_pid is alive."""
+    lease = read_session_lease(ipc_dir)
+    if not lease or lease.get("owner") != "cpmacro":
+        return False
+    try:
+        host_pid = int(lease.get("host_pid", 0))
+    except (TypeError, ValueError):
+        return False
+    if host_pid <= 0:
+        return False
+    return is_process_alive(host_pid)
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -242,7 +341,7 @@ def is_bg_worker_active(
 def send_worker_command(
     action: str,
     payload: dict[str, Any] | None = None,
-    wait_timeout_sec: float = 0.0,
+    wait_timeout_sec: float = 2.5,
     ipc_dir: Path | None = None,
 ) -> tuple[int, dict[str, Any] | None]:
     """Write an incremented seq command to worker_cmd.json and optionally wait for ack."""
@@ -390,6 +489,8 @@ def run_bg_worker(ipc_dir: Path | None = None) -> int:
     """Entrypoint for --bg-worker inside Windows Child Session."""
     if not is_running_in_child_session():
         return 0
+    if not is_session_lease_valid(ipc_dir=ipc_dir):
+        return 0
 
     enable_dpi_awareness()
     boot_mono = time.monotonic()
@@ -487,8 +588,48 @@ def run_bg_worker(ipc_dir: Path | None = None) -> int:
         }
         _atomic_write_json(status_path, payload)
 
+    def _has_pending_shutdown_cmd() -> dict[str, Any] | None:
+        pending = _read_json_safe(cmd_path)
+        if not pending or str(pending.get("action") or "") != "shutdown_worker":
+            return None
+        try:
+            p_seq = int(pending.get("seq", 0))
+            p_ts = float(pending.get("timestamp", 0.0))
+        except (TypeError, ValueError):
+            return None
+        if p_seq > last_seq and (p_ts == 0.0 or p_ts >= start_wall - 2.0):
+            return pending
+        return None
+
+    orphan_logoff = False
     try:
         while True:
+            shutdown_cmd = _has_pending_shutdown_cmd()
+            if shutdown_cmd is not None:
+                last_seq = int(shutdown_cmd.get("seq", last_seq))
+                last_cmd_seq = last_seq
+                last_cmd_action = "shutdown_worker"
+                last_cmd_ok = True
+                last_cmd_error = ""
+                engine.stop()
+                _write_status()
+                break
+
+            if not is_session_lease_valid(ipc_dir=ipc_dir):
+                shutdown_cmd = _has_pending_shutdown_cmd()
+                if shutdown_cmd is not None:
+                    last_seq = int(shutdown_cmd.get("seq", last_seq))
+                    last_cmd_seq = last_seq
+                    last_cmd_action = "shutdown_worker"
+                    last_cmd_ok = True
+                    last_cmd_error = ""
+                    engine.stop()
+                    _write_status()
+                    break
+                orphan_logoff = True
+                engine.stop()
+                break
+
             now_mono = time.monotonic()
 
             if not quiet_startup_ok and (now_mono - boot_mono) <= 5.0:
@@ -707,7 +848,7 @@ def run_bg_worker(ipc_dir: Path | None = None) -> int:
                 last_status_mono = now_mono
                 _write_status()
 
-            time.sleep(0.15)
+            time.sleep(1.0 if roblox_ready else 0.35)
     finally:
         _set_tray_visibility(True)
         optimizer.close()
@@ -718,5 +859,13 @@ def run_bg_worker(ipc_dir: Path | None = None) -> int:
                 status_path.unlink()
         except OSError:
             pass
+        if orphan_logoff and _has_pending_shutdown_cmd() is None:
+            try:
+                close_session_roblox_processes(session_id)
+                disable_background_worker_task()
+                clear_session_lease(ipc_dir=ipc_dir)
+                logoff_child_session(session_id)
+            except Exception:
+                pass
 
     return 0
