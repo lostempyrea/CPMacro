@@ -92,6 +92,11 @@ def build_windows_updater_script(pid: int, new_exe: Path, target_exe: Path) -> s
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
         "setlocal\r\n"
+        'set "_MEIPASS2="\r\n'
+        'set "_PYI_APPLICATION_HOME_DIR="\r\n'
+        'set "_PYI_ARCHIVE_FILE="\r\n'
+        'set "_PYI_PARENT_PROCESS_LEVEL="\r\n'
+        'set "_PYI_SPLASH_IPC="\r\n'
         f'set "PID={int(pid)}"\r\n'
         f'set "NEW_EXE={new_exe_str}"\r\n'
         f'set "TARGET_EXE={target_exe_str}"\r\n'
@@ -121,6 +126,25 @@ def build_windows_updater_script(pid: int, new_exe: Path, target_exe: Path) -> s
     )
 
 
+def _build_clean_relaunch_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a copy of the environment stripped of PyInstaller bootstrap variables."""
+    env = dict(os.environ) if base_env is None else dict(base_env)
+    for key in [k for k in env if k.upper().startswith(("_MEI", "_PYI_"))]:
+        del env[key]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        norm_meipass = os.path.normcase(os.path.normpath(str(meipass)))
+        for key in list(env):
+            if key.upper() == "PATH":
+                parts = [
+                    p
+                    for p in env[key].split(os.pathsep)
+                    if not p or os.path.normcase(os.path.normpath(p)) != norm_meipass
+                ]
+                env[key] = os.pathsep.join(parts)
+    return env
+
+
 def _default_spawn(cmd: list[str]) -> Any:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
@@ -133,6 +157,7 @@ def _default_spawn(cmd: list[str]) -> Any:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=_build_clean_relaunch_env(),
         creationflags=creationflags,
         startupinfo=startupinfo,
         close_fds=True,
