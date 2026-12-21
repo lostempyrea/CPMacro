@@ -614,6 +614,39 @@ def _terminate_matching_processes(
     return killed
 
 
+def _has_mmacro_in_non_console_session() -> bool:
+    """Return True if any MMacro*.exe process is running in a non-console session."""
+    if not IS_WINDOWS or _kernel32 is None:
+        return False
+
+    console_sid = _kernel32.WTSGetActiveConsoleSessionId()
+    if console_sid == 0xFFFFFFFF:
+        return False
+
+    snap = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == INVALID_HANDLE_VALUE:
+        return False
+
+    try:
+        pe = PROCESSENTRY32W()
+        pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not _kernel32.Process32FirstW(snap, ctypes.byref(pe)):
+            return False
+        while True:
+            name = (pe.szExeFile or "").lower()
+            pid = int(pe.th32ProcessID)
+            if pid > 0 and name.startswith("mmacro") and name.endswith(".exe"):
+                sid = wintypes.DWORD(0)
+                if _kernel32.ProcessIdToSessionId(pid, ctypes.byref(sid)):
+                    if int(sid.value) != int(console_sid):
+                        return True
+            if not _kernel32.Process32NextW(snap, ctypes.byref(pe)):
+                break
+    finally:
+        _kernel32.CloseHandle(snap)
+    return False
+
+
 def start_seamless_background_mode(
     close_local_roblox: bool = True,
     width: int = 1920,
@@ -644,7 +677,8 @@ def start_seamless_background_mode(
 
     if close_local_roblox:
         _terminate_matching_processes("robloxplayerbeta.exe", session_filter="console")
-    _terminate_matching_processes("robloxplayerbeta.exe", session_filter="non_console")
+    if not _has_mmacro_in_non_console_session():
+        _terminate_matching_processes("robloxplayerbeta.exe", session_filter="non_console")
 
     from cpmacro.bg_worker import (
         clear_bg_ipc_files,

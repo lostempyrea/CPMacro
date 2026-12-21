@@ -26,6 +26,7 @@ from cpmacro.child_session import (
 )
 from cpmacro.config_manager import ConfigManager
 from cpmacro.discord_notifier import DiscordNotifier
+from cpmacro.fps_sync import sync_roblox_fps_cap
 from cpmacro.input_driver import GlobalHotkeyPoller, InputDriver
 from cpmacro.macro_engine import MacroEngine
 from cpmacro.web_server import WebServer
@@ -96,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     dpi_mode = enable_dpi_awareness()
 
     config_manager = ConfigManager()
+    try:
+        sync_roblox_fps_cap(config_manager.get())
+    except Exception:
+        pass
     input_driver = InputDriver(config_getter=config_manager.get)
     discord = DiscordNotifier(
         webhook_getter=lambda: config_manager.get().get("discord_webhook_url", "")

@@ -76,7 +76,7 @@ class DiscordNotifier:
     def _worker(self) -> None:
         while not self._stop_event.is_set():
             try:
-                item = self._queue.get(timeout=0.5)
+                item = self._queue.get(timeout=1.0)
             except queue.Empty:
                 continue
             if item is None:
