@@ -412,7 +412,7 @@ def _make_handler(ctx: _AppContext) -> type[BaseHTTPRequestHandler]:
                     self.wfile.flush()
                     last_ping = time.monotonic()
                     while not ctx.shutdown_event.is_set():
-                        readable, _, _ = select.select([self.connection], [], [], 0.5)
+                        readable, _, _ = select.select([self.connection], [], [], 1.0)
                         if readable:
                             try:
                                 peek = self.connection.recv(1, socket.MSG_PEEK)

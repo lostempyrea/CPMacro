@@ -10,8 +10,10 @@ from typing import Any, Callable
 
 import numpy as np
 
+from cpmacro.aura_filter import AuraFilterController
+from cpmacro.cauldron_probe import probe_standing_at_cauldron
 from cpmacro.config_manager import ConfigManager, get_purge_slot_coord
-from cpmacro.input_driver import InputDriver, VK_F, VK_RETURN, VK_SPACE
+from cpmacro.input_driver import InputDriver, VK_ESCAPE, VK_F, VK_RETURN, VK_SPACE
 from cpmacro.mmacro_join import (
     PLAY_PRESSES,
     PLAY_SETTLE_MS,
@@ -307,10 +309,20 @@ class MacroEngine:
                     if cap_status != "OK" or frame is None or has_play_mmacro or has_play_legacy:
                         self._force_walk_after_join = True
                         self._state = MacroState.JOIN_AND_PLAY
-                    elif self._vision.detect_cauldron_ui_open(frame, cfg):
-                        self._state = MacroState.CAULDRON_SPAM
                     else:
-                        self._state = MacroState.WALK_TO_CAULDRON
+                        probe = probe_standing_at_cauldron(
+                            hwnd,
+                            cfg,
+                            capture_fn=self._capture,
+                            vision=self._vision,
+                            initial_frame=frame,
+                            allow_press_f=False,
+                        )
+                        if probe.at_cauldron:
+                            self._cauldron_verified_on_start = probe.modal_open
+                            self._state = MacroState.CAULDRON_SPAM
+                        else:
+                            self._state = MacroState.WALK_TO_CAULDRON
                 else:
                     self._state = MacroState.CAULDRON_SPAM
             else:
@@ -930,22 +942,18 @@ class MacroEngine:
                             confirmed in (ScreenState.CAULDRON_MODAL, ScreenState.CAULDRON_UI)
                             and cls.state != ScreenState.LOADING_SCREEN
                         ):
-                            craft_ok = hasattr(self._vision, "is_craft_button_active") and bool(
-                                self._vision.is_craft_button_active(frame, cfg)
-                            )
                             modal_ok = (cls.state == ScreenState.CAULDRON_MODAL) or (
                                 hasattr(self._vision, "detect_cauldron_modal_open")
                                 and bool(self._vision.detect_cauldron_modal_open(frame, cfg))
                             )
-                            if craft_ok or modal_ok:
-                                with self._lock:
-                                    self._force_walk_after_join = False
-                                    self._cauldron_verified_on_start = True
-                                self._log_join_trace(
-                                    f"exit reason=cauldron_detected state={confirmed}"
-                                )
-                                self._set_state(MacroState.CAULDRON_SPAM)
-                                return
+                            with self._lock:
+                                self._force_walk_after_join = False
+                                self._cauldron_verified_on_start = bool(modal_ok)
+                            self._log_join_trace(
+                                f"exit reason=cauldron_detected state={confirmed}"
+                            )
+                            self._set_state(MacroState.CAULDRON_SPAM)
+                            return
                         if confirmed in (
                             ScreenState.STORAGE_OPEN,
                             ScreenState.COLLECTION_OPEN,
@@ -1306,20 +1314,35 @@ class MacroEngine:
                 cand_state = cls.state
                 if (
                     (not just_joined or attempt > 0)
-                    and cls.state != ScreenState.MAIN_MENU
-                    and hasattr(self._vision, "is_craft_button_active")
-                    and self._vision.is_craft_button_active(pre_frame, cfg)
-                    and hasattr(self._vision, "detect_cauldron_modal_open")
-                    and self._vision.detect_cauldron_modal_open(pre_frame, cfg)
+                    and cls.state
+                    not in (
+                        ScreenState.MAIN_MENU,
+                        ScreenState.STORAGE_OPEN,
+                        ScreenState.COLLECTION_OPEN,
+                        ScreenState.DAILY_REWARDS,
+                    )
                 ):
-                    cand_state = ScreenState.CAULDRON_MODAL
-                    with self._lock:
-                        self._screen_state = ScreenState.CAULDRON_MODAL
-                        self._screen_reason = "cauldron_modal"
+                    if (
+                        hasattr(self._vision, "detect_cauldron_modal_open")
+                        and self._vision.detect_cauldron_modal_open(pre_frame, cfg)
+                    ):
+                        cand_state = ScreenState.CAULDRON_MODAL
+                        with self._lock:
+                            self._screen_state = ScreenState.CAULDRON_MODAL
+                            self._screen_reason = "cauldron_modal"
+                    elif (
+                        hasattr(self._vision, "detect_cauldron_ui_open")
+                        and self._vision.detect_cauldron_ui_open(pre_frame, cfg)
+                    ):
+                        cand_state = ScreenState.CAULDRON_UI
+                        with self._lock:
+                            self._screen_state = ScreenState.CAULDRON_UI
+                            self._screen_reason = "cauldron_ui"
 
                 if cand_state in (
                     ScreenState.MAIN_MENU,
                     ScreenState.CAULDRON_MODAL,
+                    ScreenState.CAULDRON_UI,
                     ScreenState.STORAGE_OPEN,
                     ScreenState.COLLECTION_OPEN,
                     ScreenState.DAILY_REWARDS,
@@ -1362,18 +1385,34 @@ class MacroEngine:
                             chk_cand = chk_cls.state
                             if (
                                 (not just_joined or attempt > 0)
-                                and chk_cls.state != ScreenState.MAIN_MENU
-                                and hasattr(self._vision, "is_craft_button_active")
-                                and self._vision.is_craft_button_active(chk_frame, cfg)
-                                and hasattr(self._vision, "detect_cauldron_modal_open")
-                                and self._vision.detect_cauldron_modal_open(
-                                    chk_frame, cfg
+                                and chk_cls.state
+                                not in (
+                                    ScreenState.MAIN_MENU,
+                                    ScreenState.STORAGE_OPEN,
+                                    ScreenState.COLLECTION_OPEN,
+                                    ScreenState.DAILY_REWARDS,
                                 )
                             ):
-                                chk_cand = ScreenState.CAULDRON_MODAL
-                                with self._lock:
-                                    self._screen_state = ScreenState.CAULDRON_MODAL
-                                    self._screen_reason = "cauldron_modal"
+                                if (
+                                    hasattr(self._vision, "detect_cauldron_modal_open")
+                                    and self._vision.detect_cauldron_modal_open(
+                                        chk_frame, cfg
+                                    )
+                                ):
+                                    chk_cand = ScreenState.CAULDRON_MODAL
+                                    with self._lock:
+                                        self._screen_state = ScreenState.CAULDRON_MODAL
+                                        self._screen_reason = "cauldron_modal"
+                                elif (
+                                    hasattr(self._vision, "detect_cauldron_ui_open")
+                                    and self._vision.detect_cauldron_ui_open(
+                                        chk_frame, cfg
+                                    )
+                                ):
+                                    chk_cand = ScreenState.CAULDRON_UI
+                                    with self._lock:
+                                        self._screen_state = ScreenState.CAULDRON_UI
+                                        self._screen_reason = "cauldron_ui"
                             confirmed = self._midrun_debouncer.update(chk_cand)
                     if confirmed == ScreenState.MAIN_MENU:
                         self._midrun_debouncer.reset()
@@ -1381,10 +1420,12 @@ class MacroEngine:
                             self._force_walk_after_join = True
                         self._set_state(MacroState.JOIN_AND_PLAY)
                         return
-                    if confirmed == ScreenState.CAULDRON_MODAL:
+                    if confirmed in (ScreenState.CAULDRON_MODAL, ScreenState.CAULDRON_UI):
                         self._midrun_debouncer.reset()
                         with self._lock:
-                            self._cauldron_verified_on_start = True
+                            self._cauldron_verified_on_start = (
+                                confirmed == ScreenState.CAULDRON_MODAL
+                            )
                         self._set_state(MacroState.CAULDRON_SPAM)
                         return
                     if confirmed in (
@@ -1396,6 +1437,40 @@ class MacroEngine:
                         self._midrun_debouncer.reset()
                 else:
                     self._midrun_debouncer.update(cand_state)
+                if (
+                    attempt == 0
+                    and not just_joined
+                    and cls.state
+                    not in (
+                        ScreenState.MAIN_MENU,
+                        ScreenState.LOADING_SCREEN,
+                        ScreenState.DISCONNECTED,
+                        ScreenState.INVALID_LINK,
+                        ScreenState.STORAGE_FULL_WARNING,
+                        ScreenState.POPUP_EQUIP_DELETE,
+                    )
+                    and callable(getattr(self._input, "press_key", None))
+                ):
+                    probe = probe_standing_at_cauldron(
+                        hwnd,
+                        cfg,
+                        capture_fn=self._capture_checked,
+                        vision=self._vision,
+                        press_key_fn=lambda h, vk: self._input.press_key(
+                            h, vk, stop_event=self._stop_event, config=cfg
+                        ),
+                        sleep_ms_fn=self._sleep_ms,
+                        initial_frame=pre_frame,
+                        allow_press_f=True,
+                        is_active_fn=self._is_active,
+                        classify_fn=self._classify_frame,
+                    )
+                    if probe.at_cauldron:
+                        self._midrun_debouncer.reset()
+                        with self._lock:
+                            self._cauldron_verified_on_start = probe.modal_open
+                        self._set_state(MacroState.CAULDRON_SPAM)
+                        return
             if attempt == 0:
                 walk_cfg = (
                     {**cfg, "afk_automation": {**afk, "reset_before_walk": False}}
@@ -2267,35 +2342,8 @@ class MacroEngine:
         targets: list[str] | None = None,
     ) -> bool:
         """Fail-safe helper to open Aura Filter, scroll to targets, and set desired_state."""
-        if (
-            not hwnd
-            or not hasattr(self._vision, "find_aura_filter_row_y")
-            or not hasattr(self._vision, "detect_aura_filter_row_state")
-            or not callable(getattr(self._input, "scroll_wheel", None))
-        ):
+        if not callable(getattr(self._input, "scroll_wheel", None)):
             return False
-
-        coords = cfg.get("coords", {})
-        required_coords = (
-            "hud_menu_btn",
-            "menu_settings_btn",
-            "settings_rolling_tab",
-            "settings_aura_filter_open_btn",
-            "aura_filter_scroll_point",
-            "aura_filter_close_btn",
-        )
-        if any(coords.get(k) is None for k in required_coords):
-            return False
-
-        afk = cfg.get("afk_automation", {})
-        targets_raw = (
-            targets
-            if targets is not None
-            else afk.get("aura_filter_targets", ["Rage", "Diaboli"])
-        )
-        remaining = [str(t).strip() for t in targets_raw if str(t).strip()]
-        if not remaining:
-            return True
 
         def _wait_ui(ms: float) -> bool:
             if self._stop_event.is_set():
@@ -2305,86 +2353,24 @@ class MacroEngine:
             time.sleep(max(0.0, ms / 1000.0))
             return not self._stop_event.is_set()
 
-        scroll_rx, scroll_ry = (float(v) for v in coords["aura_filter_scroll_point"])
-        w, h = self._last_frame_shape if self._last_frame_shape else (None, None)
-        aura_filter_opened = False
-
-        try:
-            self._click_coord(hwnd, "hud_menu_btn", cfg)
-            if not _wait_ui(500):
-                return False
-            self._click_coord(hwnd, "menu_settings_btn", cfg)
-            if not _wait_ui(500):
-                return False
-            self._click_coord(hwnd, "settings_rolling_tab", cfg)
-            if not _wait_ui(300):
-                return False
-            self._click_coord(hwnd, "settings_aura_filter_open_btn", cfg)
-            aura_filter_opened = True
-            if not _wait_ui(600):
-                return False
-
-            for _ in range(5):
-                self._input.scroll_wheel(
-                    hwnd,
-                    scroll_rx,
-                    scroll_ry,
-                    5,
-                    width=w,
-                    height=h,
-                    stop_event=self._stop_event,
-                    config=cfg,
-                )
-                if not _wait_ui(150):
-                    return False
-
-            for step in range(11):
-                frame, status = self._capture(hwnd)
-                if status == "OK" and frame is not None:
-                    for target in list(remaining):
-                        row_ry = self._vision.find_aura_filter_row_y(frame, target, cfg)
-                        if row_ry is None:
-                            continue
-                        row_state = self._vision.detect_aura_filter_row_state(frame, row_ry, cfg)
-                        if row_state != desired_state:
-                            for _ in range(3):
-                                self._click_norm_pair(hwnd, 0.6833, float(row_ry), cfg)
-                                if not _wait_ui(250):
-                                    return False
-                                upd_frame, upd_status = self._capture(hwnd)
-                                if upd_status == "OK" and upd_frame is not None:
-                                    frame = upd_frame
-                                    row_state = self._vision.detect_aura_filter_row_state(
-                                        frame, row_ry, cfg
-                                    )
-                                    if row_state == desired_state:
-                                        break
-                        remaining.remove(target)
-                if not remaining or step == 10:
-                    break
-                self._input.scroll_wheel(
-                    hwnd,
-                    scroll_rx,
-                    scroll_ry,
-                    -3,
-                    width=w,
-                    height=h,
-                    stop_event=self._stop_event,
-                    config=cfg,
-                )
-                if not _wait_ui(350):
-                    return False
-
-            return len(remaining) == 0
-        except Exception:
-            return False
-        finally:
-            if aura_filter_opened and not self._stop_event.is_set():
-                try:
-                    self._click_coord(hwnd, "aura_filter_close_btn", cfg)
-                    _wait_ui(300)
-                except Exception:
-                    pass
+        press_esc = (
+            (lambda h: self._input.press_key(h, VK_ESCAPE, stop_event=self._stop_event, config=cfg))
+            if callable(getattr(self._input, "press_key", None))
+            else None
+        )
+        ctrl = AuraFilterController(
+            capture_fn=self._capture,
+            click_coord_fn=self._click_coord,
+            click_norm_pair_fn=self._click_norm_pair,
+            scroll_wheel_fn=self._input.scroll_wheel,
+            vision=self._vision,
+            wait_ui_fn=_wait_ui,
+            stop_event=self._stop_event,
+            close_cauldron_fn=self._close_cauldron_all,
+            get_frame_shape_fn=lambda: self._last_frame_shape,
+            press_esc_fn=press_esc,
+        )
+        return ctrl.configure(hwnd, cfg, desired_state=desired_state, targets=targets)
 
     def _verify_or_rewalk_cauldron(self, hwnd: int, cfg: dict[str, Any]) -> bool:
         """Verify cauldron UI reopened after purge; retry once or re-walk from spawn."""

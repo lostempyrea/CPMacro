@@ -555,6 +555,12 @@ def run_bg_worker(ipc_dir: Path | None = None) -> int:
         except Exception:
             pass
         cfg = config_manager.get()
+        try:
+            from cpmacro.fps_sync import sync_roblox_fps_cap
+
+            sync_roblox_fps_cap(cfg)
+        except Exception:
+            pass
         deeplink = build_roblox_deeplink(cfg.get("private_server_link", ""))
         ok = launch_roblox_clean_env(deeplink)
         if not ok:
